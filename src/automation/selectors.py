@@ -352,6 +352,27 @@ CONNECT_CONTROL = Selector(
     ["a[aria-label]", "button[aria-label]", "[role='button'][aria-label]"],
 )
 
+# --- Profile overflow ("More") menu ---
+# On a follow-primary profile (creator mode) the top card offers
+# [Seguir] [Enviar mensaje] [Más v] and the Connect action exists ONLY inside the
+# "Más" dropdown. Verified live (2026-08): neither the trigger nor the menu item
+# carries an ``aria-label`` — the item is a bare ``<a role="menuitem">Conectar</a>``
+# — so CONNECT_CONTROL (which requires an aria-label, and is disambiguated by the
+# profile name inside it) can never reach either one.
+#
+# Like CONNECT_CONTROL, these two only narrow the *candidate pool*; the call site
+# (``_find_connect_in_more_menu``) picks the right element by comparing normalized
+# visible text. Doing the text match in Python rather than in the selector is not
+# a preference — both Playwright text engines are unusable here:
+#   - ``:text-is('Más')`` matches an element's own IMMEDIATE text, and the label
+#     lives in a nested ``<span>``, so ``button:text-is('Más')`` matches nothing.
+#   - ``:has-text('Más')`` is substring + case-insensitive and also sees hidden
+#     text, so it matched 14 buttons on a page that has exactly 2.
+# Getting this wrong is not merely a miss: "Denunciar/bloquear" sits directly
+# below "Conectar" in the same menu, so a loose match is a dangerous one.
+PROFILE_MORE_ACTIONS = Selector("profile_more_actions", ["main button"])
+PROFILE_MENU_ITEM = Selector("profile_menu_item", ["[role='menuitem']"])
+
 # --- Invitation modal buttons ---
 # The invitation modal is not a standard <dialog>, so its buttons are located by
 # text. ``:text-is`` matches the exact "Enviar"/"Send" label so it never

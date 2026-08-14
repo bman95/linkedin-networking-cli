@@ -4264,6 +4264,197 @@ class TestFindConnectControl:
 
 
 @pytest.mark.unit
+class TestFollowPrimaryProfileConnect:
+    """Follow-primary profiles ("Seguir" in the card instead of "Conectar") hide
+    their Connect action inside the top card's "Más" overflow menu.
+
+    The menu item is a bare ``<a role="menuitem">Conectar</a>`` with NO
+    aria-label, so the aria-label + name matching that resolves a normal top-card
+    control cannot see it however long it polls — which is why these candidates
+    were silently never invited."""
+
+    @staticmethod
+    def _control(aria_label, y=0.0, visible=True, text=""):
+        ctrl = AsyncMock()
+        ctrl.get_attribute = AsyncMock(return_value=aria_label)
+        ctrl.is_visible = AsyncMock(return_value=visible)
+        ctrl.bounding_box = AsyncMock(return_value={"y": y})
+        ctrl.inner_text = AsyncMock(return_value=text)
+        return ctrl
+
+    @staticmethod
+    def _wire_page(page, *, top_card, more_triggers, menu_items):
+        """Route the page's selector calls by which selector was asked for.
+
+        The top-card lookup, the overflow trigger and the menu items all go
+        through ``query_selector_all`` on the same page, so the fake dispatches
+        on the selector string rather than returning one fixed list.
+        """
+
+        async def query_all(css):
+            if css == sel.PROFILE_MORE_ACTIONS.css:
+                return more_triggers
+            if css == sel.PROFILE_MENU_ITEM.css:
+                return menu_items
+            return top_card
+
+        page.query_selector_all = AsyncMock(side_effect=query_all)
+        page.evaluate = AsyncMock()
+        page.wait_for_timeout = AsyncMock()
+        page.keyboard = AsyncMock()
+
+    @pytest.mark.asyncio
+    async def test_connect_hidden_in_more_menu_is_found(self, mock_linkedin_automation):
+        """The regression this whole path exists for: the top card offers only
+        Follow, and Connect is one click deeper inside the overflow menu."""
+        follow = self._control("Seguir a Jane Roe", y=500.0, text="Seguir")
+        menu_item = self._control(None, y=700.0, text="Conectar")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[follow],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            # "Denunciar/bloquear" is the real menu's next item: an exact-label
+            # match is what keeps the click off it.
+            menu_items=[
+                self._control(None, y=650.0, text="Guardar en PDF"),
+                menu_item,
+                self._control(None, y=750.0, text="Denunciar/bloquear"),
+            ],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert kind == "connect"
+        assert control is menu_item
+        # The menu had to be opened for the item to exist.
+        click.assert_awaited_once()
+        # ...and left OPEN: _attempt_connect still has to click the item.
+        mock_linkedin_automation.page.keyboard.press.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_partial_label_is_not_mistaken_for_the_trigger(self, mock_linkedin_automation):
+        """ "Ver más" must not open as the overflow menu: the label has to match in
+        full. Playwright's own :has-text() would take it (substring), which is why
+        the comparison happens here on normalized inner_text instead."""
+        top_card = self._control(None, y=512.0, text="Más")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=120.0, text="Ver más"), top_card],
+            menu_items=[self._control(None, y=700.0, text="Conectar")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            await mock_linkedin_automation._find_connect_control(profile)
+
+        # "Ver más" sits higher on the page, so only the exact-label filter keeps
+        # the topmost-wins rule from selecting it.
+        assert click.await_args.args[1] is top_card
+
+    @pytest.mark.asyncio
+    async def test_menu_without_connect_reports_follow_only(self, mock_linkedin_automation):
+        """A profile that offers Follow and nothing else, even behind the menu,
+        is reported as 'follow_only' — a distinct outcome from the generic
+        no-control case, because the two are recorded differently."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            menu_items=[self._control(None, y=750.0, text="Denunciar/bloquear")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()):
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "follow_only"
+        # A menu left hanging open would overlay whatever the run does next.
+        mock_linkedin_automation.page.keyboard.press.assert_awaited_once_with("Escape")
+
+    @pytest.mark.asyncio
+    async def test_no_follow_control_still_reports_none(self, mock_linkedin_automation):
+        """No Connect and no Follow either (already connected / restricted) keeps
+        the pre-existing 'none' outcome."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Enviar mensaje a Jane Roe", y=500.0, text="Enviar mensaje")],
+            more_triggers=[],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "none"
+
+    @pytest.mark.asyncio
+    async def test_menu_lookup_failure_is_indeterminate_not_terminal(
+        self, mock_linkedin_automation
+    ):
+        """A lookup that falls over establishes NOTHING about the profile. It must
+        report 'unknown', not 'follow_only' — the latter is recorded terminally,
+        so one transient glitch would permanently retire a connectable candidate."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        boom = AsyncMock(side_effect=RuntimeError("detached"))
+        with patch("automation.linkedin.move_to_and_click", new=boom):
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "unknown"
+
+    @pytest.mark.asyncio
+    async def test_lowest_trigger_is_not_preferred_over_the_top_card(
+        self, mock_linkedin_automation
+    ):
+        """The trigger pool is scoped to <main>, which already excludes the sticky
+        header — so the top card's "Más" is the FIRST one down the page and a
+        lower match can only belong to an unrelated section."""
+        top_card = self._control(None, y=512.0, text="Más")
+        further_down = self._control(None, y=2400.0, text="Más")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[further_down, top_card],
+            menu_items=[self._control(None, y=700.0, text="Conectar")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            await mock_linkedin_automation._find_connect_control(profile)
+
+        assert click.await_args.args[1] is top_card
+
+    @pytest.mark.asyncio
+    async def test_absent_overflow_menu_is_a_verified_answer(self, mock_linkedin_automation):
+        """No "Más" button at all is a real fact, not a glitch: there is no second
+        place for Connect to hide, so the profile is classified terminally."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "follow_only"
+
+
+@pytest.mark.unit
 class TestFindCardConnectControl:
     """_find_card_connect_control resolves the connect/pending control scoped to
     a single search-result card (foundation for issue #25)."""
@@ -4630,6 +4821,98 @@ class TestSearchAndConnect:
         fb_profiles = fallback.await_args.args[1]
         assert [p.profile_url for p in fb_profiles] == [profile.profile_url]
         assert result["sent"] == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "retried"),
+        [
+            # The retryable bucket (ContactStatus docstring): a downgraded #39
+            # reservation, a modal that never rendered, a cooldown-blocked invite
+            # — and, before the overflow-menu fix, every follow-primary profile.
+            ("found", True),
+            # Settled rows a re-visit cannot improve.
+            ("sent", False),
+            ("possibly_sent", False),
+            ("pending", False),
+            ("accepted", False),
+            ("declined", False),
+            ("reserved", False),
+            ("failed", False),
+        ],
+    )
+    async def test_dedup_reexamines_only_retryable_contacts(
+        self, mock_linkedin_automation, monkeypatch, status, retried
+    ):
+        """The card pass used to skip *any* profile_url already in the contact
+        book regardless of status, which quietly made every soft failure
+        permanent — including the #39 reservation-downgrade retry path, whose
+        whole design is to put the row back to ``found`` for a later run."""
+        monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
+        auto = mock_linkedin_automation
+        db = auto.db_manager
+        campaign = db.create_campaign({"name": "Cards"})
+        profile = self._profile(0)
+        db.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": status,
+            }
+        )
+        self._wire(auto, [(profile, "connect")], monkeypatch)
+
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
+        auto.send_connection_requests = AsyncMock()
+
+        result = await auto.search_and_connect(campaign, limit=10)
+
+        if retried:
+            auto._attempt_connect.assert_awaited_once()
+            assert result["sent"] == 1
+            assert result["existing"] == 0
+        else:
+            auto._attempt_connect.assert_not_called()
+            assert result["sent"] == 0
+            assert result["existing"] == 1
+
+    @pytest.mark.asyncio
+    async def test_dedup_considers_rows_from_every_campaign(
+        self, mock_linkedin_automation, monkeypatch
+    ):
+        """Contact uniqueness is ``(campaign_id, profile_url)``, so one person can
+        hold a separate row per campaign. A confirmed send recorded by ANOTHER
+        campaign has to block this campaign's retry of its own ``found`` marker —
+        reading a single unordered row could otherwise return the retryable one
+        and re-invite somebody who already has an invitation out. ``protect_finalized``
+        is no backstop here: its guard only ever sees the current campaign's row."""
+        monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
+        auto = mock_linkedin_automation
+        db = auto.db_manager
+        this_campaign = db.create_campaign({"name": "Cards"})
+        other_campaign = db.create_campaign({"name": "Another angle"})
+        profile = self._profile(0)
+        for campaign_id, status in (
+            (this_campaign.id, "found"),
+            (other_campaign.id, "sent"),
+        ):
+            db.upsert_contact(
+                {
+                    "campaign_id": campaign_id,
+                    "name": profile.name,
+                    "profile_url": profile.profile_url,
+                    "status": status,
+                }
+            )
+        self._wire(auto, [(profile, "connect")], monkeypatch)
+
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
+        auto.send_connection_requests = AsyncMock()
+
+        result = await auto.search_and_connect(this_campaign, limit=10)
+
+        auto._attempt_connect.assert_not_called()
+        assert result["existing"] == 1
 
     @pytest.mark.asyncio
     async def test_pending_card_is_recorded_and_skipped(

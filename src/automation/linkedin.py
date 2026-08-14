@@ -1023,6 +1023,40 @@ class LinkedInAutomation:
     # look, not to keep silently failing every profile.
     _MODAL_NOT_FOUND_ABORT_THRESHOLD = 5
 
+    # Contact statuses a later run is allowed to re-examine. Everything else is
+    # skipped on sight: a confirmed/ambiguous send, a discovered ``pending``
+    # invite, the terminal ``accepted``/``declined`` outcomes, the #39 pre-send
+    # ``reserved`` marker, and ``failed`` (the walls no re-visit can change —
+    # follow-only, already-connected/restricted, email-required).
+    #
+    # ``found`` is the documented retryable bucket (see ContactStatus): a
+    # reservation downgraded back after an aborted attempt (#39), an invitation
+    # modal that never rendered, an invite blocked by LinkedIn's 3-week
+    # post-withdrawal cooldown. All three are transient, and both de-dup sites
+    # used to skip **any** existing row regardless of status — which silently
+    # disabled the #39 retry path and made every soft failure permanent.
+    _RETRYABLE_CONTACT_STATUSES = frozenset({ContactStatus.FOUND.value})
+
+    def _profile_is_retryable(self, profile_url: str) -> bool:
+        """True when no row for this profile blocks a fresh contact attempt.
+
+        Uniqueness is ``(campaign_id, profile_url)``, so the SAME person can hold
+        one row per campaign. The verdict must therefore consider **every** row
+        for the URL, not one arbitrary row: a campaign that already invited this
+        person and another that only ever filed a retryable ``found`` marker
+        would otherwise let an unordered ``.first()`` return the ``found`` row and
+        re-invite someone who already has an invitation out. ``protect_finalized``
+        cannot catch that either — its guard is scoped to the current campaign's
+        row. Absent rows mean an untouched profile, which is trivially contactable.
+        """
+        from sqlmodel import col, select
+
+        with self.db_manager.get_session() as session:
+            statuses = session.exec(
+                select(col(Contact.status)).where(Contact.profile_url == profile_url)
+            ).all()
+        return all(s in self._RETRYABLE_CONTACT_STATUSES for s in statuses)
+
     async def _close_step(self, awaitable, what: str):
         """Run one teardown step, bounded and best-effort (never raises).
 
@@ -1720,14 +1754,10 @@ class LinkedInAutomation:
                         scan_done = stop_all = True
                         break
 
-                    # Skip targets already in the contact book (any prior run).
-                    with self.db_manager.get_session() as session:
-                        from sqlmodel import select
-
-                        existing_contact = session.exec(
-                            select(Contact).where(Contact.profile_url == url)
-                        ).first()
-                    if existing_contact:
+                    # Skip targets already settled in the contact book by any prior
+                    # run — but let the retryable ones through (see
+                    # _profile_is_retryable / _RETRYABLE_CONTACT_STATUSES).
+                    if not self._profile_is_retryable(url):
                         existing_count += 1
                         continue
 
@@ -2242,15 +2272,9 @@ class LinkedInAutomation:
                 if progress_callback:
                     progress_callback(f"Processing {profile.name} ({i + 1}/{len(profiles)})")
 
-                # Check if contact already exists
-                with self.db_manager.get_session() as session:
-                    from sqlmodel import select
-
-                    existing_contact = session.exec(
-                        select(Contact).where(Contact.profile_url == profile.profile_url)
-                    ).first()
-
-                if existing_contact:
+                # Skip a contact already settled by an earlier run; a retryable
+                # one (see _profile_is_retryable) is re-examined.
+                if not self._profile_is_retryable(profile.profile_url):
                     existing_count += 1
                     continue
 
@@ -2337,9 +2361,25 @@ class LinkedInAutomation:
                     continue
 
                 if control_kind != "connect" or not connect_button:
+                    # Three different facts hide behind "no Connect button":
+                    #   follow_only — the overflow menu was read and offers none
+                    #   unknown     — the menu could not be read; verdict unsafe
+                    #   none        — no invitation control anywhere (connected /
+                    #                 restricted)
+                    follow_only = control_kind == "follow_only"
+                    indeterminate = control_kind == "unknown"
                     logger.info(
-                        f"No 'Connect' button for {profile.name} - already connected, "
-                        "follow-only, or restricted profile"
+                        "No 'Connect' action for %s - %s",
+                        profile.name,
+                        (
+                            "overflow-menu lookup failed; leaving it retryable"
+                            if indeterminate
+                            else (
+                                "follow-only profile (not in the top card or the overflow menu)"
+                                if follow_only
+                                else "already connected or restricted profile"
+                            )
+                        ),
                     )
                     contact_data = {
                         "campaign_id": campaign.id,
@@ -2348,8 +2388,29 @@ class LinkedInAutomation:
                         "headline": profile.headline,
                         "location": profile.location,
                         "company": profile.company,
-                        "status": "found",
-                        "notes": "No connect button available - likely already connected",
+                        # Terminal, NOT ``found``: a profile that offers no Connect
+                        # anywhere cannot be rescued by visiting it again, and
+                        # ``found`` is the retryable bucket a later run re-walks
+                        # (see _RETRYABLE_CONTACT_STATUSES). Filing these as
+                        # retryable would pay a navigation per run, forever, for a
+                        # result that cannot change. An INDETERMINATE lookup is the
+                        # exception: nothing was established about the profile, so
+                        # it stays retryable.
+                        "status": (
+                            ContactStatus.FOUND.value
+                            if indeterminate
+                            else ContactStatus.FAILED.value
+                        ),
+                        "notes": (
+                            "Overflow-menu lookup failed - Connect availability unknown"
+                            if indeterminate
+                            else (
+                                "Follow-only profile - no Connect action in the top card "
+                                "or the overflow menu"
+                                if follow_only
+                                else "No Connect action available - already connected or restricted"
+                            )
+                        ),
                     }
                     # upsert + protect_finalized: avoid a UniqueConstraint (#39)
                     # IntegrityError under a concurrent same-profile run, and
@@ -2673,7 +2734,12 @@ class LinkedInAutomation:
                     "headline": profile.headline,
                     "location": profile.location,
                     "company": profile.company,
-                    "status": "found",
+                    # Terminal, not ``found``: LinkedIn gates this profile behind
+                    # knowing the person's email address, which no later run will
+                    # know either. Now that ``found`` rows are re-walked
+                    # (_RETRYABLE_CONTACT_STATUSES), filing this as retryable would
+                    # buy a wasted navigation + Connect click every single run.
+                    "status": ContactStatus.FAILED.value,
                     "notes": "Email required for connection",
                 }
                 # upsert + protect_finalized: avoid a UniqueConstraint (#39)
@@ -3513,7 +3579,8 @@ class LinkedInAutomation:
         preserves the previous (more permissive) behavior for aria-label
         shapes the exact pattern doesn't cover.
 
-        Returns ``(handle, kind)`` where kind is 'connect', 'pending' or 'none'.
+        Returns ``(handle, kind)`` where kind is 'connect', 'pending',
+        'follow_only' or 'none'.
         """
         if self.page is None:
             raise LinkedInAutomationError("Browser page is not initialized")
@@ -3568,7 +3635,134 @@ class LinkedInAutomation:
                 return pending, "pending"
             await self.page.wait_for_timeout(1000)
 
+        # Nothing in the visible top card. On a follow-primary profile that is
+        # not the end of the story: Connect is hidden inside the "Más" overflow
+        # menu, where NOTHING above can see it (the menu item carries no
+        # aria-label at all). Open the menu and look there before giving up.
+        menu_connect, menu_inspected = await self._find_connect_in_more_menu()
+        if menu_connect:
+            return menu_connect, "connect"
+
+        if not menu_inspected:
+            # The menu lookup never got to actually read a menu (detached handle,
+            # a click that would not land, a page error). We therefore do NOT know
+            # this profile is unreachable — say so, so the caller records a
+            # retryable outcome instead of burning a possibly-connectable profile
+            # on a transient glitch.
+            return None, "unknown"
+
+        # The menu WAS inspected and holds no Connect. Tell "this profile only
+        # offers Follow" apart from the generic no-control case: the two need
+        # different recorded outcomes, and conflating them is what made every
+        # follow-primary profile look like an "already connected" one.
+        if await match_either_pass(("seguir", "follow")):
+            return None, "follow_only"
         return None, "none"
+
+    async def _find_connect_in_more_menu(self):
+        """Open the top card's overflow menu and return its Connect item, if any.
+
+        The rescue path for follow-primary profiles (issue: candidates showing
+        "Seguir" instead of "Conectar" were never invited). Their top card is
+        [Seguir] [Enviar mensaje] [Más v] and "Conectar" lives only inside the
+        "Más" dropdown as a bare ``<a role="menuitem">Conectar</a>`` — no
+        aria-label, so :meth:`_find_connect_control`'s aria-label + name match
+        structurally cannot find it however long it polls.
+
+        Both elements are identified by **exact normalized visible text**, not by
+        a selector: the label sits in a nested ``<span>``, which Playwright's
+        ``:text-is`` (own immediate text only) cannot see, while ``:has-text``
+        is far too loose to point a click at — "Denunciar/bloquear" is the very
+        next item in this menu. :meth:`_normalize` casefolds and strips accents,
+        so one comparison covers "Más"/"Mas"/"MÁS" and the EN "More".
+
+        The menu is deliberately left OPEN when an item is found: the caller
+        hands the handle straight to :meth:`_attempt_connect`, which clicks it.
+        Everything in between is database work (dedup read, daily-slot
+        reservation), so nothing clicks elsewhere and dismisses the menu. On
+        failure the menu is closed again so it cannot overlay the page for
+        whatever the run does next.
+
+        Returns ``(handle, inspected)``. ``inspected`` is the important half of
+        the answer when ``handle`` is None: True means a menu really was read and
+        genuinely offers no Connect (a terminal fact about the profile), False
+        means the lookup itself fell over — a detached handle, a click that never
+        landed, selector drift — and says nothing about the profile. Collapsing
+        the two would let one transient glitch permanently retire a connectable
+        candidate.
+        """
+        page = self.page
+        if page is None:
+            return None, False
+
+        async def exact_text_match(css: str, wanted: frozenset[str]):
+            """Visible elements from ``css`` whose whole label is in ``wanted``."""
+            out = []
+            for el in await page.query_selector_all(css):
+                try:
+                    if not await el.is_visible():
+                        continue
+                    if self._normalize(await el.inner_text()) in wanted:
+                        out.append(el)
+                except Exception:
+                    continue
+            return out
+
+        try:
+            # Prefer the TOPMOST visible trigger. Unlike _find_connect_control's
+            # pool, this one is scoped to <main>, which already excludes the
+            # scroll-activated sticky header (verified live: the sticky "Más" is
+            # outside main) — so the top card's own trigger is the first one down
+            # the page, and preferring a lower match could only ever reach for an
+            # unrelated section further down.
+            trigger = None
+            best_y = float("inf")
+            for ctrl in await exact_text_match(
+                sel.PROFILE_MORE_ACTIONS.css, frozenset({"mas", "more"})
+            ):
+                try:
+                    box = await ctrl.bounding_box()
+                    y = box["y"] if box else 0.0
+                    if y < best_y:
+                        trigger, best_y = ctrl, y
+                except Exception:
+                    continue
+            if trigger is None:
+                # No overflow menu on this profile at all — a real answer, not a
+                # glitch: there is no second place for Connect to be hiding.
+                return None, True
+
+            # Opening the menu is a real user action, so it goes through the
+            # per-minute action cap like any click.
+            await self._throttle_action()
+            await move_to_and_click(page, trigger)
+
+            # The dropdown mounts a beat after the click (SDUI), so poll.
+            for _ in range(4):
+                items = await exact_text_match(
+                    sel.PROFILE_MENU_ITEM.css, frozenset({"conectar", "connect"})
+                )
+                if items:
+                    logger.info("Found 'Connect' inside the profile's overflow menu")
+                    return items[0], True
+                await page.wait_for_timeout(750)
+
+            # The menu opened and genuinely offers no Connect. Close it so it
+            # stops overlaying the page (the caller still has a Follow check to
+            # run against the top card).
+            await page.keyboard.press("Escape")
+            return None, True
+        except Exception as e:
+            # The lookup itself fell over, so we learned nothing about this
+            # profile. Report it as un-inspected: the caller must not retire a
+            # candidate on the strength of a failed read. Best-effort close, in
+            # case the menu did open before the failure.
+            logger.debug("Overflow-menu Connect lookup failed: %s", e)
+            try:
+                await page.keyboard.press("Escape")
+            except Exception:
+                pass
+            return None, False
 
     async def _find_card_connect_control(self, card) -> tuple:
         """Find the Connect/Pending control INSIDE one search-result card.
