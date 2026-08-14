@@ -4,6 +4,9 @@ Unit tests for database operations.
 Tests DatabaseManager CRUD operations and business logic.
 """
 
+import sqlite3
+import stat
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +18,7 @@ from database.operations import DatabaseManager
 # ============================================================================
 # DatabaseManager Initialization Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestDatabaseManagerInit:
@@ -48,6 +52,56 @@ class TestDatabaseManagerInit:
         db_manager.close()
         # Verify database file was created
         assert temp_db_path.exists()
+
+    def test_database_file_is_owner_only(self, temp_db_path):
+        manager = DatabaseManager(str(temp_db_path))
+        manager.close()
+
+        assert stat.S_IMODE(temp_db_path.stat().st_mode) == 0o600
+
+    def test_startup_migrates_legacy_campaign_columns(self, temp_db_path):
+        """A pre-targeting-filter database remains readable after upgrade."""
+        # sqlite3.Connection's context manager commits or rolls back but does
+        # not close the handle, so pair it with closing().
+        with closing(sqlite3.connect(temp_db_path)) as connection, connection:
+            connection.execute(
+                """CREATE TABLE campaign (
+                    id INTEGER PRIMARY KEY,
+                    name VARCHAR NOT NULL,
+                    description VARCHAR,
+                    keywords VARCHAR,
+                    location VARCHAR,
+                    industry VARCHAR,
+                    company_size VARCHAR,
+                    experience_level VARCHAR,
+                    daily_limit INTEGER NOT NULL,
+                    message_template VARCHAR NOT NULL,
+                    active BOOLEAN NOT NULL,
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME,
+                    last_run DATETIME,
+                    total_sent INTEGER NOT NULL,
+                    total_accepted INTEGER NOT NULL,
+                    total_pending INTEGER NOT NULL
+                )"""
+            )
+            connection.execute(
+                """INSERT INTO campaign (
+                    name, daily_limit, message_template, active, created_at,
+                    total_sent, total_accepted, total_pending
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("Legacy", 20, "Hi {name}", 1, datetime.now(UTC).isoformat(), 0, 0, 0),
+            )
+
+        manager = DatabaseManager(str(temp_db_path))
+        try:
+            campaigns = manager.get_campaigns(active_only=False)
+            assert [campaign.name for campaign in campaigns] == ["Legacy"]
+            assert campaigns[0].geo_urn is None
+            assert campaigns[0].network == '["F","S"]'
+            assert campaigns[0].network_display == "1st + 2nd degree connections"
+        finally:
+            manager.close()
 
     def test_get_session(self, db_manager):
         """Test getting a database session."""
@@ -84,6 +138,7 @@ class TestDatabaseManagerInit:
 # ============================================================================
 # Campaign Operations Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestCampaignOperations:
@@ -185,16 +240,20 @@ class TestCampaignOperations:
         campaign = db_manager.create_campaign({"name": "Campaign with Contacts"})
 
         # Create contacts for the campaign
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+            }
+        )
 
         # Delete campaign
         db_manager.delete_campaign(campaign.id)
@@ -212,6 +271,7 @@ class TestCampaignOperations:
 # ============================================================================
 # Contact Operations Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestContactOperations:
@@ -232,8 +292,21 @@ class TestContactOperations:
 
         assert contact.id is not None
         assert contact.name == "John Doe"
-        assert contact.profile_url == "https://linkedin.com/in/johndoe"
+        assert contact.profile_url == "https://www.linkedin.com/in/johndoe/"
         assert contact.status == "sent"
+
+    def test_create_contact_canonicalizes_profile_identity(self, db_manager):
+        campaign = db_manager.create_campaign({"name": "Canonical"})
+
+        contact = db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Jane",
+                "profile_url": "http://es.linkedin.com/in/Jane?trk=one#details",
+            }
+        )
+
+        assert contact.profile_url == "https://www.linkedin.com/in/Jane/"
 
     def test_get_contacts(self, db_manager):
         """Test retrieving all contacts."""
@@ -241,11 +314,13 @@ class TestContactOperations:
 
         # Create multiple contacts
         for i in range(3):
-            db_manager.create_contact({
-                "campaign_id": campaign.id,
-                "name": f"Contact {i}",
-                "profile_url": f"https://linkedin.com/in/contact{i}",
-            })
+            db_manager.create_contact(
+                {
+                    "campaign_id": campaign.id,
+                    "name": f"Contact {i}",
+                    "profile_url": f"https://linkedin.com/in/contact{i}",
+                }
+            )
 
         contacts = db_manager.get_contacts()
         assert len(contacts) == 3
@@ -256,23 +331,29 @@ class TestContactOperations:
         campaign2 = db_manager.create_campaign({"name": "Campaign 2"})
 
         # Create contacts for campaign 1
-        db_manager.create_contact({
-            "campaign_id": campaign1.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign1.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign1.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign1.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+            }
+        )
 
         # Create contact for campaign 2
-        db_manager.create_contact({
-            "campaign_id": campaign2.id,
-            "name": "Contact 3",
-            "profile_url": "https://linkedin.com/in/contact3",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign2.id,
+                "name": "Contact 3",
+                "profile_url": "https://linkedin.com/in/contact3",
+            }
+        )
 
         # Get contacts for campaign 1
         contacts = db_manager.get_contacts(campaign_id=campaign1.id)
@@ -282,11 +363,13 @@ class TestContactOperations:
     def test_get_contact_by_id(self, db_manager):
         """Test retrieving a contact by ID."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
-        created = db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "John Doe",
-            "profile_url": "https://linkedin.com/in/johndoe",
-        })
+        created = db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": "https://linkedin.com/in/johndoe",
+            }
+        )
 
         contact = db_manager.get_contact(created.id)
         assert contact is not None
@@ -301,12 +384,14 @@ class TestContactOperations:
     def test_update_contact(self, db_manager):
         """Test updating a contact."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
-        created = db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "John Doe",
-            "profile_url": "https://linkedin.com/in/johndoe",
-            "status": "sent",
-        })
+        created = db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": "https://linkedin.com/in/johndoe",
+                "status": "sent",
+            }
+        )
 
         updates = {
             "status": "accepted",
@@ -329,24 +414,30 @@ class TestContactOperations:
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
 
         # Create contacts with different statuses
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 3",
-            "profile_url": "https://linkedin.com/in/contact3",
-            "status": "accepted",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 3",
+                "profile_url": "https://linkedin.com/in/contact3",
+                "status": "accepted",
+            }
+        )
 
         # Get sent contacts
         sent_contacts = db_manager.get_contacts_by_status(campaign.id, "sent")
@@ -361,12 +452,14 @@ class TestContactOperations:
     def test_upsert_contact_creates_when_absent(self, db_manager):
         """upsert_contact creates a fresh row, like create_contact."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
-        contact = db_manager.upsert_contact({
-            "campaign_id": campaign.id,
-            "name": "John Doe",
-            "profile_url": "https://linkedin.com/in/johndoe",
-            "status": "possibly_sent",
-        })
+        contact = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": "https://linkedin.com/in/johndoe",
+                "status": "possibly_sent",
+            }
+        )
         assert contact.id is not None
         assert contact.status == "possibly_sent"
         assert len(db_manager.get_contacts(campaign.id)) == 1
@@ -375,20 +468,24 @@ class TestContactOperations:
         """upsert_contact updates the existing row for the same profile."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        first = db_manager.upsert_contact({
-            "campaign_id": campaign.id,
-            "name": "John Doe",
-            "profile_url": url,
-            "status": "possibly_sent",
-            "notes": "pre-send marker",
-        })
-        second = db_manager.upsert_contact({
-            "campaign_id": campaign.id,
-            "name": "John Doe",
-            "profile_url": url,
-            "status": "sent",
-            "notes": None,
-        })
+        first = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "possibly_sent",
+                "notes": "pre-send marker",
+            }
+        )
+        second = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "sent",
+                "notes": None,
+            }
+        )
         # Same row reconciled, not duplicated.
         assert second.id == first.id
         assert len(db_manager.get_contacts(campaign.id)) == 1
@@ -400,14 +497,22 @@ class TestContactOperations:
         c1 = db_manager.create_campaign({"name": "C1"})
         c2 = db_manager.create_campaign({"name": "C2"})
         url = "https://linkedin.com/in/shared"
-        db_manager.upsert_contact({
-            "campaign_id": c1.id, "name": "Shared", "profile_url": url,
-            "status": "sent",
-        })
-        db_manager.upsert_contact({
-            "campaign_id": c2.id, "name": "Shared", "profile_url": url,
-            "status": "possibly_sent",
-        })
+        db_manager.upsert_contact(
+            {
+                "campaign_id": c1.id,
+                "name": "Shared",
+                "profile_url": url,
+                "status": "sent",
+            }
+        )
+        db_manager.upsert_contact(
+            {
+                "campaign_id": c2.id,
+                "name": "Shared",
+                "profile_url": url,
+                "status": "possibly_sent",
+            }
+        )
         assert len(db_manager.get_contacts(c1.id)) == 1
         assert len(db_manager.get_contacts(c2.id)) == 1
 
@@ -415,10 +520,14 @@ class TestContactOperations:
         """delete_contacts_by_profile removes the rows and returns the count."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "possibly_sent",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "possibly_sent",
+            }
+        )
         deleted = db_manager.delete_contacts_by_profile(campaign.id, url)
         assert deleted == 1
         assert db_manager.get_contacts(campaign.id) == []
@@ -435,14 +544,16 @@ class TestContactOperations:
         """only_unfinalized never deletes a confirmed send (concurrency guard)."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "sent",
-            "connection_sent_at": datetime.now(UTC),
-        })
-        deleted = db_manager.delete_contacts_by_profile(
-            campaign.id, url, only_unfinalized=True
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "sent",
+                "connection_sent_at": datetime.now(UTC),
+            }
         )
+        deleted = db_manager.delete_contacts_by_profile(campaign.id, url, only_unfinalized=True)
         assert deleted == 0
         rows = db_manager.get_contacts(campaign.id)
         assert len(rows) == 1 and rows[0].status == "sent"
@@ -452,19 +563,19 @@ class TestContactOperations:
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
         # Pre-send reservation marker (#39 retry): the dedicated reserved status.
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-        })
-        deleted = db_manager.delete_contacts_by_profile(
-            campaign.id, url, only_unfinalized=True
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+            }
         )
+        deleted = db_manager.delete_contacts_by_profile(campaign.id, url, only_unfinalized=True)
         assert deleted == 1
         assert db_manager.get_contacts(campaign.id) == []
 
-    def test_delete_only_unfinalized_preserves_possibly_sent(
-        self, db_manager
-    ):
+    def test_delete_only_unfinalized_preserves_possibly_sent(self, db_manager):
         """#39 finding 1: a possibly_sent row is NEVER deleted by a cleanup.
 
         With the dedicated ``reserved`` pre-send status, ``possibly_sent`` can
@@ -477,13 +588,15 @@ class TestContactOperations:
         url = "https://linkedin.com/in/johndoe"
         # No connection_sent_at: the post-send reconcile partially failed, yet
         # the invite may be out — this must still be protected.
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "possibly_sent",
-        })
-        deleted = db_manager.delete_contacts_by_profile(
-            campaign.id, url, only_unfinalized=True
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "possibly_sent",
+            }
         )
+        deleted = db_manager.delete_contacts_by_profile(campaign.id, url, only_unfinalized=True)
         assert deleted == 0
         rows = db_manager.get_contacts(campaign.id)
         assert len(rows) == 1 and rows[0].status == "possibly_sent"
@@ -492,15 +605,25 @@ class TestContactOperations:
         """protect_finalized leaves a confirmed send unchanged on downgrade."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "sent",
-            "connection_sent_at": datetime.now(UTC),
-        })
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "found", "notes": "downgrade attempt",
-        }, protect_finalized=True)
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "sent",
+                "connection_sent_at": datetime.now(UTC),
+            }
+        )
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "found",
+                "notes": "downgrade attempt",
+            },
+            protect_finalized=True,
+        )
         # The confirmed send wins; the downgrade is a no-op.
         assert result.status == "sent"
         rows = db_manager.get_contacts(campaign.id)
@@ -510,19 +633,26 @@ class TestContactOperations:
         """protect_finalized still updates a ``reserved`` reservation marker."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-        })
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "found",
-        }, protect_finalized=True)
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+            }
+        )
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "found",
+            },
+            protect_finalized=True,
+        )
         assert result.status == "found"
 
-    def test_upsert_protect_finalized_does_not_downgrade_possibly_sent(
-        self, db_manager
-    ):
+    def test_upsert_protect_finalized_does_not_downgrade_possibly_sent(self, db_manager):
         """#39 finding 1: protect_finalized leaves a possibly_sent untouched.
 
         A possibly_sent (invite may be out) must not be downgraded by a
@@ -530,24 +660,37 @@ class TestContactOperations:
         """
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "possibly_sent",  # no connection_sent_at
-        })
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "found",
-        }, protect_finalized=True)
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "possibly_sent",  # no connection_sent_at
+            }
+        )
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "found",
+            },
+            protect_finalized=True,
+        )
         assert result.status == "possibly_sent"
 
     def test_promote_reserved_flips_marker_to_possibly_sent(self, db_manager):
         """#39: the fallback promotes a reserved marker to a finalized status."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+            }
+        )
         promoted = db_manager.promote_reserved_to_possibly_sent(campaign.id, url)
         assert promoted == 1
         rows = db_manager.get_contacts(campaign.id)
@@ -559,11 +702,15 @@ class TestContactOperations:
         """A row already reconciled to possibly_sent/sent is left untouched."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "sent",
-            "connection_sent_at": datetime.now(UTC),
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "sent",
+                "connection_sent_at": datetime.now(UTC),
+            }
+        )
         promoted = db_manager.promote_reserved_to_possibly_sent(campaign.id, url)
         assert promoted == 0
         rows = db_manager.get_contacts(campaign.id)
@@ -573,13 +720,15 @@ class TestContactOperations:
         """reserved_only deletes the temporary reserved marker."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-        })
-        deleted = db_manager.delete_contacts_by_profile(
-            campaign.id, url, reserved_only=True
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+            }
         )
+        deleted = db_manager.delete_contacts_by_profile(campaign.id, url, reserved_only=True)
         assert deleted == 1
         assert db_manager.get_contacts(campaign.id) == []
 
@@ -593,30 +742,34 @@ class TestContactOperations:
         """
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "found",
-            "notes": "Email required for connection",
-        })
-        deleted = db_manager.delete_contacts_by_profile(
-            campaign.id, url, reserved_only=True
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "found",
+                "notes": "Email required for connection",
+            }
         )
+        deleted = db_manager.delete_contacts_by_profile(campaign.id, url, reserved_only=True)
         assert deleted == 0
         rows = db_manager.get_contacts(campaign.id)
         assert len(rows) == 1 and rows[0].status == "found"
 
-    def test_delete_reserved_only_token_preserves_other_attempts_reservation(
-        self, db_manager
-    ):
+    def test_delete_reserved_only_token_preserves_other_attempts_reservation(self, db_manager):
         """#39 finding 1: a token-scoped cleanup never deletes another attempt's
         reservation (which that attempt may already have clicked Send on)."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-A",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-A",
+            }
+        )
         deleted = db_manager.delete_contacts_by_profile(
             campaign.id, url, reserved_only=True, reservation_token="attempt-B"
         )
@@ -630,11 +783,15 @@ class TestContactOperations:
         """A token-scoped cleanup deletes the reservation it owns."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-A",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-A",
+            }
+        )
         deleted = db_manager.delete_contacts_by_profile(
             campaign.id, url, reserved_only=True, reservation_token="attempt-A"
         )
@@ -645,11 +802,15 @@ class TestContactOperations:
         """#39 finding 2: the downgrade is scoped to the reservation we own."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-A",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-A",
+            }
+        )
         # A foreign attempt's downgrade is a no-op (never clobbers A's live row).
         n = db_manager.downgrade_own_reservation_to_found(
             campaign.id, url, "attempt-B", notes="not mine"
@@ -667,60 +828,89 @@ class TestContactOperations:
         assert len(rows) == 1 and rows[0].status == "found"
         assert rows[0].reservation_token is None
 
-    def test_upsert_protect_other_reservation_does_not_steal_foreign(
-        self, db_manager
-    ):
+    def test_upsert_protect_other_reservation_does_not_steal_foreign(self, db_manager):
         """#39 finding 1/2: protect_other_reservation refuses to steal a foreign
         live reservation, but still claims an un-owned (legacy) one."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-A",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-A",
+            }
+        )
         # Attempt B tries to reserve the same profile — A's row must stand.
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-B",
-        }, protect_finalized=True, protect_other_reservation=True)
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-B",
+            },
+            protect_finalized=True,
+            protect_other_reservation=True,
+        )
         assert result.reservation_token == "attempt-A"
         # An un-owned (null-token) reserved row IS claimable.
         db_manager.delete_contacts_by_profile(campaign.id, url)
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",  # no token (legacy)
-        })
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-C",
-        }, protect_finalized=True, protect_other_reservation=True)
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",  # no token (legacy)
+            }
+        )
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-C",
+            },
+            protect_finalized=True,
+            protect_other_reservation=True,
+        )
         assert result.reservation_token == "attempt-C"
 
     def test_promote_reserved_with_token_scopes_to_owner(self, db_manager):
         """The promote fallback only flips the reservation it owns."""
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/johndoe"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "John Doe",
-            "profile_url": url, "status": "reserved",
-            "reservation_token": "attempt-A",
-        })
-        assert db_manager.promote_reserved_to_possibly_sent(
-            campaign.id, url, reservation_token="attempt-B"
-        ) == 0
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "John Doe",
+                "profile_url": url,
+                "status": "reserved",
+                "reservation_token": "attempt-A",
+            }
+        )
+        assert (
+            db_manager.promote_reserved_to_possibly_sent(
+                campaign.id, url, reservation_token="attempt-B"
+            )
+            == 0
+        )
         assert db_manager.get_contacts(campaign.id)[0].status == "reserved"
-        assert db_manager.promote_reserved_to_possibly_sent(
-            campaign.id, url, reservation_token="attempt-A"
-        ) == 1
+        assert (
+            db_manager.promote_reserved_to_possibly_sent(
+                campaign.id, url, reservation_token="attempt-A"
+            )
+            == 1
+        )
         assert db_manager.get_contacts(campaign.id)[0].status == "possibly_sent"
 
 
 # ============================================================================
 # Contact uniqueness + atomic upsert (issue #39 finding 2)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestContactUniqueness:
@@ -736,15 +926,23 @@ class TestContactUniqueness:
 
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/dup"
-        db_manager.create_contact({
-            "campaign_id": campaign.id, "name": "Dup", "profile_url": url,
-            "status": "reserved",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Dup",
+                "profile_url": url,
+                "status": "reserved",
+            }
+        )
         with pytest.raises(IntegrityError):
-            db_manager.create_contact({
-                "campaign_id": campaign.id, "name": "Dup", "profile_url": url,
-                "status": "found",
-            })
+            db_manager.create_contact(
+                {
+                    "campaign_id": campaign.id,
+                    "name": "Dup",
+                    "profile_url": url,
+                    "status": "found",
+                }
+            )
 
     def test_upsert_is_single_row_under_repeated_calls(self, db_manager):
         """Repeated upserts for one profile keep exactly one canonical row.
@@ -755,17 +953,19 @@ class TestContactUniqueness:
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/race"
         for status in ("reserved", "reserved", "possibly_sent", "sent"):
-            db_manager.upsert_contact({
-                "campaign_id": campaign.id, "name": "Race",
-                "profile_url": url, "status": status,
-            })
+            db_manager.upsert_contact(
+                {
+                    "campaign_id": campaign.id,
+                    "name": "Race",
+                    "profile_url": url,
+                    "status": status,
+                }
+            )
         rows = db_manager.get_contacts(campaign.id)
         assert len(rows) == 1
         assert rows[0].status == "sent"
 
-    def test_upsert_protect_finalized_atomic_guard_blocks_downgrade(
-        self, db_manager
-    ):
+    def test_upsert_protect_finalized_atomic_guard_blocks_downgrade(self, db_manager):
         """The ON CONFLICT WHERE guard, not a pre-read, protects a finalized row.
 
         Exercises the atomic path: an existing possibly_sent is left intact by a
@@ -773,15 +973,24 @@ class TestContactUniqueness:
         """
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
         url = "https://linkedin.com/in/guard"
-        db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "Guard",
-            "profile_url": url, "status": "possibly_sent",
-            "connection_sent_at": datetime.now(UTC),
-        })
-        result = db_manager.upsert_contact({
-            "campaign_id": campaign.id, "name": "Guard",
-            "profile_url": url, "status": "reserved",
-        }, protect_finalized=True)
+        db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Guard",
+                "profile_url": url,
+                "status": "possibly_sent",
+                "connection_sent_at": datetime.now(UTC),
+            }
+        )
+        result = db_manager.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Guard",
+                "profile_url": url,
+                "status": "reserved",
+            },
+            protect_finalized=True,
+        )
         assert result.status == "possibly_sent"
         assert len(db_manager.get_contacts(campaign.id)) == 1
 
@@ -789,6 +998,7 @@ class TestContactUniqueness:
 # ============================================================================
 # Idempotent contact de-dup migration (issue #39 finding 2)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestContactDedupeMigration:
@@ -857,8 +1067,11 @@ class TestContactDedupeMigration:
                         "VALUES (:cid, :name, :url, :status, '{}', :now)"
                     ),
                     {
-                        "cid": campaign_id, "name": "Dup", "url": url,
-                        "status": status, "now": datetime.now().isoformat(),
+                        "cid": campaign_id,
+                        "name": "Dup",
+                        "url": url,
+                        "status": status,
+                        "now": datetime.now().isoformat(),
                     },
                 )
         engine.dispose()
@@ -876,7 +1089,9 @@ class TestContactDedupeMigration:
         # Reconstruct a legacy state: three rows for one profile, the middle a
         # confirmed possibly_sent (invite may be out).
         self._seed_duplicates(
-            temp_db_path, campaign.id, url,
+            temp_db_path,
+            campaign.id,
+            url,
             ["reserved", "possibly_sent", "found"],
         )
 
@@ -885,6 +1100,7 @@ class TestContactDedupeMigration:
         # The additive migration added the reservation_token column to the
         # legacy table (the dedupe's ORM read would otherwise fail).
         from sqlalchemy import inspect as sa_inspect
+
         cols = {c["name"] for c in sa_inspect(migrated.engine).get_columns("contact")}
         assert "reservation_token" in cols
         rows = migrated.get_contacts(campaign.id)
@@ -892,15 +1108,16 @@ class TestContactDedupeMigration:
         # The finalized row (the invite-may-be-out marker) is the keeper.
         assert rows[0].status == "possibly_sent"
 
-    def test_migration_keeps_highest_id_when_no_finalized(
-        self, temp_db_path, make_manager
-    ):
+    def test_migration_keeps_highest_id_when_no_finalized(self, temp_db_path, make_manager):
         """With no finalized row, the most recent (highest id) write wins."""
         manager = make_manager()
         campaign = manager.create_campaign({"name": "Migrate"})
         url = "https://linkedin.com/in/dup"
         self._seed_duplicates(
-            temp_db_path, campaign.id, url, ["found", "reserved"],
+            temp_db_path,
+            campaign.id,
+            url,
+            ["found", "reserved"],
         )
         migrated = make_manager()
         rows = migrated.get_contacts(campaign.id)
@@ -908,9 +1125,7 @@ class TestContactDedupeMigration:
         # Both clobberable; the later insert (reserved, higher id) is kept.
         assert rows[0].status == "reserved"
 
-    def test_migration_preserves_terminal_status_over_later_send(
-        self, temp_db_path, make_manager
-    ):
+    def test_migration_preserves_terminal_status_over_later_send(self, temp_db_path, make_manager):
         """#39: a terminal accepted/declined wins over a later but weaker row.
 
         Legacy duplicates may hold an ``accepted`` row followed by a stale
@@ -924,7 +1139,10 @@ class TestContactDedupeMigration:
         url = "https://linkedin.com/in/dup"
         # accepted first (lower id), then a stale sent + pending (higher ids).
         self._seed_duplicates(
-            temp_db_path, campaign.id, url, ["accepted", "sent", "pending"],
+            temp_db_path,
+            campaign.id,
+            url,
+            ["accepted", "sent", "pending"],
         )
         migrated = make_manager()
         rows = migrated.get_contacts(campaign.id)
@@ -939,15 +1157,22 @@ class TestContactDedupeMigration:
         campaign = manager.create_campaign({"name": "Migrate"})
         url = "https://linkedin.com/in/dup"
         self._seed_duplicates(
-            temp_db_path, campaign.id, url, ["reserved", "reserved"],
+            temp_db_path,
+            campaign.id,
+            url,
+            ["reserved", "reserved"],
         )
         migrated = make_manager()
         # The de-duped DB now enforces uniqueness on new writes.
         with pytest.raises(IntegrityError):
-            migrated.create_contact({
-                "campaign_id": campaign.id, "name": "Dup",
-                "profile_url": url, "status": "found",
-            })
+            migrated.create_contact(
+                {
+                    "campaign_id": campaign.id,
+                    "name": "Dup",
+                    "profile_url": url,
+                    "status": "found",
+                }
+            )
 
     def test_migration_is_idempotent_on_rerun(self, temp_db_path, make_manager):
         """Re-running the migration on an already-clean DB changes nothing."""
@@ -955,7 +1180,10 @@ class TestContactDedupeMigration:
         campaign = manager.create_campaign({"name": "Migrate"})
         url = "https://linkedin.com/in/dup"
         self._seed_duplicates(
-            temp_db_path, campaign.id, url, ["reserved", "possibly_sent"],
+            temp_db_path,
+            campaign.id,
+            url,
+            ["reserved", "possibly_sent"],
         )
         # First migration de-dupes.
         make_manager()
@@ -972,6 +1200,7 @@ class TestContactDedupeMigration:
 # Analytics Operations Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestAnalyticsOperations:
     """Test Analytics operations."""
@@ -985,11 +1214,7 @@ class TestAnalyticsOperations:
             "connections_accepted": 3,
             "response_rate": 30.0,
         }
-        analytics = db_manager.record_daily_analytics(
-            campaign.id,
-            "2025-01-15",
-            metrics
-        )
+        analytics = db_manager.record_daily_analytics(campaign.id, "2025-01-15", metrics)
 
         assert analytics.id is not None
         assert analytics.campaign_id == campaign.id
@@ -1003,17 +1228,11 @@ class TestAnalyticsOperations:
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
 
         # Create initial analytics
-        db_manager.record_daily_analytics(
-            campaign.id,
-            "2025-01-15",
-            {"connections_sent": 10}
-        )
+        db_manager.record_daily_analytics(campaign.id, "2025-01-15", {"connections_sent": 10})
 
         # Update with new metrics
         updated = db_manager.record_daily_analytics(
-            campaign.id,
-            "2025-01-15",
-            {"connections_sent": 15, "connections_accepted": 5}
+            campaign.id, "2025-01-15", {"connections_sent": 15, "connections_accepted": 5}
         )
 
         assert updated.connections_sent == 15
@@ -1027,9 +1246,7 @@ class TestAnalyticsOperations:
         # Create analytics for multiple days
         for day in range(1, 8):
             db_manager.record_daily_analytics(
-                campaign.id,
-                f"2025-01-{day:02d}",
-                {"connections_sent": day * 10}
+                campaign.id, f"2025-01-{day:02d}", {"connections_sent": day * 10}
             )
 
         # Get last 30 days
@@ -1050,6 +1267,7 @@ class TestAnalyticsOperations:
 # ============================================================================
 # Settings Operations Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestSettingsOperations:
@@ -1080,6 +1298,7 @@ class TestSettingsOperations:
 # Daily Connection Count (Persisted Rate-Limiting) Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestDailyConnectionCount:
     """Test persisted per-local-day connection counter operations."""
@@ -1097,9 +1316,7 @@ class TestDailyConnectionCount:
     def test_increment_accumulates(self, db_manager):
         """Repeated increments accumulate within the same day."""
         for expected in range(1, 6):
-            assert (
-                db_manager.increment_daily_connection_count("2025-01-15") == expected
-            )
+            assert db_manager.increment_daily_connection_count("2025-01-15") == expected
         assert db_manager.get_daily_connection_count("2025-01-15") == 5
 
     def test_counts_are_independent_per_day(self, db_manager):
@@ -1221,15 +1438,15 @@ class TestDailyConnectionCount:
         # Verify description was stored
         with db_manager.get_session() as session:
             from sqlmodel import select
-            setting = session.exec(
-                select(Settings).where(Settings.key == "test_key")
-            ).first()
+
+            setting = session.exec(select(Settings).where(Settings.key == "test_key")).first()
             assert setting.description == "Test description"
 
 
 # ============================================================================
 # Weekly Connection Count Tests (proactive weekly-invitation budget)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestWeeklyConnectionCount:
@@ -1243,9 +1460,7 @@ class TestWeeklyConnectionCount:
         """The reference day and the previous 6 days are all included."""
         ref = date(2025, 1, 15)
         for n in range(7):  # today .. 6 days ago, 1 each
-            db_manager.increment_daily_connection_count(
-                (ref - timedelta(days=n)).isoformat()
-            )
+            db_manager.increment_daily_connection_count((ref - timedelta(days=n)).isoformat())
         assert db_manager.get_weekly_connection_count(reference_date=ref) == 7
 
     def test_excludes_days_older_than_seven(self, db_manager):
@@ -1253,14 +1468,10 @@ class TestWeeklyConnectionCount:
         ref = date(2025, 1, 15)
         # Within window: today and 6 days ago.
         db_manager.increment_daily_connection_count(ref.isoformat())
-        db_manager.increment_daily_connection_count(
-            (ref - timedelta(days=6)).isoformat()
-        )
+        db_manager.increment_daily_connection_count((ref - timedelta(days=6)).isoformat())
         # Just outside the window (7 days before): must be excluded.
         for _ in range(5):
-            db_manager.increment_daily_connection_count(
-                (ref - timedelta(days=7)).isoformat()
-            )
+            db_manager.increment_daily_connection_count((ref - timedelta(days=7)).isoformat())
         assert db_manager.get_weekly_connection_count(reference_date=ref) == 2
 
     def test_sums_varying_daily_counts(self, db_manager):
@@ -1269,24 +1480,21 @@ class TestWeeklyConnectionCount:
         for _ in range(3):
             db_manager.increment_daily_connection_count(ref.isoformat())
         for _ in range(4):
-            db_manager.increment_daily_connection_count(
-                (ref - timedelta(days=2)).isoformat()
-            )
+            db_manager.increment_daily_connection_count((ref - timedelta(days=2)).isoformat())
         assert db_manager.get_weekly_connection_count(reference_date=ref) == 7
 
     def test_default_reference_date_is_today(self, db_manager):
         """Called with no argument, it buckets by the local ``date.today()``."""
         today = date.today()
         db_manager.increment_daily_connection_count(today.isoformat())
-        db_manager.increment_daily_connection_count(
-            (today - timedelta(days=3)).isoformat()
-        )
+        db_manager.increment_daily_connection_count((today - timedelta(days=3)).isoformat())
         assert db_manager.get_weekly_connection_count() == 2
 
 
 # ============================================================================
 # Campaign Statistics Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestCampaignStatistics:
@@ -1297,30 +1505,38 @@ class TestCampaignStatistics:
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
 
         # Create contacts with different statuses
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-            "status": "accepted",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 3",
-            "profile_url": "https://linkedin.com/in/contact3",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 4",
-            "profile_url": "https://linkedin.com/in/contact4",
-            "status": "found",  # Not sent
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+                "status": "accepted",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 3",
+                "profile_url": "https://linkedin.com/in/contact3",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 4",
+                "profile_url": "https://linkedin.com/in/contact4",
+                "status": "found",  # Not sent
+            }
+        )
 
         # Update stats
         db_manager.update_campaign_stats(campaign.id)
@@ -1338,24 +1554,28 @@ class TestCampaignStatistics:
         the campaign totals or skew the acceptance rate.
         """
         campaign = db_manager.create_campaign({"name": "Possibly Sent"})
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Confirmed",
-            "profile_url": "https://linkedin.com/in/confirmed",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Ambiguous",
-            "profile_url": "https://linkedin.com/in/ambiguous",
-            "status": "possibly_sent",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Confirmed",
+                "profile_url": "https://linkedin.com/in/confirmed",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Ambiguous",
+                "profile_url": "https://linkedin.com/in/ambiguous",
+                "status": "possibly_sent",
+            }
+        )
 
         db_manager.update_campaign_stats(campaign.id)
 
         updated = db_manager.get_campaign(campaign.id)
-        assert updated.total_sent == 2       # sent + possibly_sent
-        assert updated.total_pending == 2    # both await acceptance
+        assert updated.total_sent == 2  # sent + possibly_sent
+        assert updated.total_pending == 2  # both await acceptance
         assert updated.total_accepted == 0
 
     def test_update_campaign_stats_excludes_reserved(self, db_manager):
@@ -1366,24 +1586,28 @@ class TestCampaignStatistics:
         sent would inflate the campaign stats.
         """
         campaign = db_manager.create_campaign({"name": "Reserved"})
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Confirmed",
-            "profile_url": "https://linkedin.com/in/confirmed",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Reserved",
-            "profile_url": "https://linkedin.com/in/reserved",
-            "status": "reserved",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Confirmed",
+                "profile_url": "https://linkedin.com/in/confirmed",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Reserved",
+                "profile_url": "https://linkedin.com/in/reserved",
+                "status": "reserved",
+            }
+        )
 
         db_manager.update_campaign_stats(campaign.id)
 
         updated = db_manager.get_campaign(campaign.id)
-        assert updated.total_sent == 1       # only the confirmed send
-        assert updated.total_pending == 1    # reserved excluded
+        assert updated.total_sent == 1  # only the confirmed send
+        assert updated.total_pending == 1  # reserved excluded
 
     def test_update_campaign_stats_nonexistent_campaign(self, db_manager):
         """Test updating stats for non-existent campaign."""
@@ -1403,30 +1627,38 @@ class TestCampaignContactStats:
 
     def test_get_campaign_contact_stats(self, db_manager):
         campaign = db_manager.create_campaign({"name": "Test Campaign"})
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-            "status": "accepted",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 3",
-            "profile_url": "https://linkedin.com/in/contact3",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Contact 4",
-            "profile_url": "https://linkedin.com/in/contact4",
-            "status": "found",  # Not sent
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+                "status": "accepted",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 3",
+                "profile_url": "https://linkedin.com/in/contact3",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Contact 4",
+                "profile_url": "https://linkedin.com/in/contact4",
+                "status": "found",  # Not sent
+            }
+        )
 
         stats = db_manager.get_campaign_contact_stats(campaign.id)
         assert stats["total_sent"] == 3  # sent + accepted
@@ -1441,30 +1673,38 @@ class TestCampaignContactStats:
     def test_get_campaign_contact_stats_matches_update_campaign_stats(self, db_manager):
         """Same counting rules as the write path, so the two never disagree."""
         campaign = db_manager.create_campaign({"name": "Parity"})
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Confirmed",
-            "profile_url": "https://linkedin.com/in/confirmed",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Ambiguous",
-            "profile_url": "https://linkedin.com/in/ambiguous",
-            "status": "possibly_sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Won",
-            "profile_url": "https://linkedin.com/in/won",
-            "status": "accepted",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Reserved",
-            "profile_url": "https://linkedin.com/in/reserved",
-            "status": "reserved",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Confirmed",
+                "profile_url": "https://linkedin.com/in/confirmed",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Ambiguous",
+                "profile_url": "https://linkedin.com/in/ambiguous",
+                "status": "possibly_sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Won",
+                "profile_url": "https://linkedin.com/in/won",
+                "status": "accepted",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Reserved",
+                "profile_url": "https://linkedin.com/in/reserved",
+                "status": "reserved",
+            }
+        )
 
         db_manager.update_campaign_stats(campaign.id)
         stored = db_manager.get_campaign(campaign.id)
@@ -1482,24 +1722,30 @@ class TestCampaignContactStats:
         campaign = db_manager.create_campaign(
             {"name": "Stale", "total_sent": 12, "total_accepted": 5}
         )
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Sent 1",
-            "profile_url": "https://linkedin.com/in/stale-sent-1",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Sent 2",
-            "profile_url": "https://linkedin.com/in/stale-sent-2",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Accepted 1",
-            "profile_url": "https://linkedin.com/in/stale-accepted-1",
-            "status": "accepted",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Sent 1",
+                "profile_url": "https://linkedin.com/in/stale-sent-1",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Sent 2",
+                "profile_url": "https://linkedin.com/in/stale-sent-2",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Accepted 1",
+                "profile_url": "https://linkedin.com/in/stale-accepted-1",
+                "status": "accepted",
+            }
+        )
 
         live = db_manager.get_campaign_contact_stats(campaign.id)
         assert live["total_sent"] == 3
@@ -1514,18 +1760,22 @@ class TestCampaignContactStats:
         second = db_manager.create_campaign({"name": "Second"})
         empty = db_manager.create_campaign({"name": "Empty"})
         for i, status in enumerate(("sent", "possibly_sent", "accepted")):
-            db_manager.create_contact({
-                "campaign_id": first.id,
-                "name": f"First {status}",
-                "profile_url": f"https://linkedin.com/in/first-{i}",
-                "status": status,
-            })
-        db_manager.create_contact({
-            "campaign_id": second.id,
-            "name": "Second declined",
-            "profile_url": "https://linkedin.com/in/second-0",
-            "status": "declined",
-        })
+            db_manager.create_contact(
+                {
+                    "campaign_id": first.id,
+                    "name": f"First {status}",
+                    "profile_url": f"https://linkedin.com/in/first-{i}",
+                    "status": status,
+                }
+            )
+        db_manager.create_contact(
+            {
+                "campaign_id": second.id,
+                "name": "Second declined",
+                "profile_url": "https://linkedin.com/in/second-0",
+                "status": "declined",
+            }
+        )
 
         all_stats = db_manager.get_all_campaign_contact_stats()
 
@@ -1542,14 +1792,13 @@ class TestCampaignContactStats:
         assert empty.id not in all_stats
         # Parity with the single-campaign read path.
         for campaign_id in (first.id, second.id):
-            assert all_stats[campaign_id] == db_manager.get_campaign_contact_stats(
-                campaign_id
-            )
+            assert all_stats[campaign_id] == db_manager.get_campaign_contact_stats(campaign_id)
 
 
 # ============================================================================
 # Dashboard Statistics Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestDashboardStatistics:
@@ -1574,24 +1823,30 @@ class TestDashboardStatistics:
         campaign2 = db_manager.create_campaign({"name": "Campaign 2", "active": False})
 
         # Create contacts
-        db_manager.create_contact({
-            "campaign_id": campaign1.id,
-            "name": "Contact 1",
-            "profile_url": "https://linkedin.com/in/contact1",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign1.id,
-            "name": "Contact 2",
-            "profile_url": "https://linkedin.com/in/contact2",
-            "status": "accepted",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign1.id,
-            "name": "Contact 3",
-            "profile_url": "https://linkedin.com/in/contact3",
-            "status": "found",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign1.id,
+                "name": "Contact 1",
+                "profile_url": "https://linkedin.com/in/contact1",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign1.id,
+                "name": "Contact 2",
+                "profile_url": "https://linkedin.com/in/contact2",
+                "status": "accepted",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign1.id,
+                "name": "Contact 3",
+                "profile_url": "https://linkedin.com/in/contact3",
+                "status": "found",
+            }
+        )
 
         stats = db_manager.get_dashboard_stats()
 
@@ -1606,29 +1861,35 @@ class TestDashboardStatistics:
     def test_get_dashboard_stats_counts_possibly_sent(self, db_manager):
         """Dashboard totals include possibly_sent as sent+pending (issue #31)."""
         campaign = db_manager.create_campaign({"name": "Campaign"})
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Confirmed",
-            "profile_url": "https://linkedin.com/in/confirmed",
-            "status": "sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Ambiguous",
-            "profile_url": "https://linkedin.com/in/ambiguous",
-            "status": "possibly_sent",
-        })
-        db_manager.create_contact({
-            "campaign_id": campaign.id,
-            "name": "Accepted",
-            "profile_url": "https://linkedin.com/in/accepted",
-            "status": "accepted",
-        })
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Confirmed",
+                "profile_url": "https://linkedin.com/in/confirmed",
+                "status": "sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Ambiguous",
+                "profile_url": "https://linkedin.com/in/ambiguous",
+                "status": "possibly_sent",
+            }
+        )
+        db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Accepted",
+                "profile_url": "https://linkedin.com/in/accepted",
+                "status": "accepted",
+            }
+        )
 
         stats = db_manager.get_dashboard_stats()
 
-        assert stats["total_sent"] == 3       # sent + possibly_sent + accepted
-        assert stats["total_pending"] == 2    # sent + possibly_sent
+        assert stats["total_sent"] == 3  # sent + possibly_sent + accepted
+        assert stats["total_pending"] == 2  # sent + possibly_sent
         assert stats["total_accepted"] == 1
 
     def test_get_dashboard_stats_acceptance_rate_calculation(self, db_manager):
@@ -1638,12 +1899,14 @@ class TestDashboardStatistics:
         # Create 10 sent, 3 accepted
         for i in range(10):
             status = "accepted" if i < 3 else "sent"
-            db_manager.create_contact({
-                "campaign_id": campaign.id,
-                "name": f"Contact {i}",
-                "profile_url": f"https://linkedin.com/in/contact{i}",
-                "status": status,
-            })
+            db_manager.create_contact(
+                {
+                    "campaign_id": campaign.id,
+                    "name": f"Contact {i}",
+                    "profile_url": f"https://linkedin.com/in/contact{i}",
+                    "status": status,
+                }
+            )
 
         stats = db_manager.get_dashboard_stats()
         assert stats["acceptance_rate"] == 30.0  # 3/10 * 100
@@ -1652,6 +1915,7 @@ class TestDashboardStatistics:
 # ============================================================================
 # Integration and Edge Cases
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestDatabaseEdgeCases:

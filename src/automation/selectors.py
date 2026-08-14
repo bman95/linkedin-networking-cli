@@ -56,9 +56,7 @@ class Selector:
     across all candidates at once).
     """
 
-    def __init__(
-        self, name: str, candidates: Sequence[str], *, primary_count: int = 1
-    ):
+    def __init__(self, name: str, candidates: Sequence[str], *, primary_count: int = 1):
         """Build a selector.
 
         Args:
@@ -75,9 +73,7 @@ class Selector:
         if not cleaned:
             raise ValueError(f"Selector {name!r} needs at least one candidate")
         if primary_count < 1:
-            raise ValueError(
-                f"Selector {name!r}: primary_count must be >= 1, got {primary_count}"
-            )
+            raise ValueError(f"Selector {name!r}: primary_count must be >= 1, got {primary_count}")
         self.name = name
         self.candidates: list[str] = cleaned
         # Cap at the candidate count so an over-specified primary_count cannot
@@ -329,18 +325,19 @@ SEARCH_NO_RESULTS = Selector(
 )
 
 # --- Pagination ---
-# The EN/ES aria-labels are co-equal primaries (same stable role attribute, just
-# a locale difference), so matching either is the happy path — only falling
-# through to the SDUI text candidates signals real drift. Hence primary_count=2.
+# The "Next" control dropped its ``aria-label`` in a 2026 SDUI release (the label
+# now lives only on a chevron SVG), so the old EN/ES ``aria-label`` primaries went
+# dead and every page-turn fell through to the text fallback. It does carry a
+# stable, locale-independent ``data-testid`` anchor, so that leads as candidate #0;
+# the ES/EN visible-text candidates are locale fallbacks — only reaching them
+# signals the anchor drifted.
 PAGINATION_NEXT = Selector(
     "pagination_next",
     [
-        "button[aria-label='Next']",
-        "button[aria-label='Siguiente']",
+        "button[data-testid='pagination-controls-next-button-visible']",
         "main button:has-text('Siguiente')",
         "main button:has-text('Next')",
     ],
-    primary_count=2,
 )
 
 # --- Connect control ---

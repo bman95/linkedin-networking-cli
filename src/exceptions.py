@@ -65,6 +65,7 @@ class LinkedInAuthenticationError(LinkedInAutomationError):
     Raised when there are issues with LinkedIn authentication,
     including login failures, session expiration, or credential problems.
     """
+
     pass
 
 
@@ -95,6 +96,7 @@ class LoginFailedException(LinkedInAuthenticationError):
     Example:
         raise LoginFailedException("Failed to login: Invalid credentials")
     """
+
     pass
 
 
@@ -118,7 +120,7 @@ class SelectorNotFoundException(LinkedInAutomationError):
         )
     """
 
-    def __init__(self, message: str, selector: str = None, timeout: int = None):
+    def __init__(self, message: str, selector: str | None = None, timeout: int | None = None):
         """Initialize the exception with selector details.
 
         Args:
@@ -161,7 +163,12 @@ class RateLimitExceededException(LinkedInAutomationError):
         )
     """
 
-    def __init__(self, message: str, limit_type: str = None, retry_after: str = None):
+    def __init__(
+        self,
+        message: str,
+        limit_type: str | None = None,
+        retry_after: str | None = None,
+    ):
         """Initialize the exception with rate limit details.
 
         Args:
@@ -228,9 +235,9 @@ class UnexpectedLandingException(LinkedInAutomationError):
     def __init__(
         self,
         message: str,
-        requested_url: str = None,
-        landed_url: str = None,
-        reason: str = None,
+        requested_url: str | None = None,
+        landed_url: str | None = None,
+        reason: str | None = None,
     ):
         """Initialize the exception with landing details.
 
@@ -280,4 +287,5 @@ class BrowserProfileBusyError(LinkedInAutomationError):
             "Browser profile in use by process 12345; wait or stop it first"
         )
     """
+
     pass

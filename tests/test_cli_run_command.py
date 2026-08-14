@@ -7,6 +7,7 @@ network is exercised (the live send is validated manually by the owner).
 """
 
 import logging
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -90,6 +91,35 @@ class TestCampaignRunnerInit:
 
 @pytest.mark.unit
 class TestMainDispatch:
+    def test_defaults_scheduled_runs_to_headless_without_leaking_env(self, monkeypatch):
+        monkeypatch.delenv("HEADLESS", raising=False)
+        observed = []
+        instance = MagicMock()
+        instance.run_noninteractive.side_effect = lambda *_: (
+            observed.append(os.environ.get("HEADLESS")) or 0
+        )
+
+        with patch.object(linkedin_run, "CampaignRunner", return_value=instance):
+            rc = linkedin_run.main(["--campaign", "Tech Leads"])
+
+        assert rc == 0
+        assert observed == ["1"]
+        assert "HEADLESS" not in os.environ
+
+    def test_preserves_explicit_headless_override(self, monkeypatch):
+        monkeypatch.setenv("HEADLESS", "false")
+        observed = []
+        instance = MagicMock()
+        instance.run_noninteractive.side_effect = lambda *_: (
+            observed.append(os.environ["HEADLESS"]) or 0
+        )
+
+        with patch.object(linkedin_run, "CampaignRunner", return_value=instance):
+            linkedin_run.main(["--campaign", "Tech Leads"])
+
+        assert observed == ["false"]
+        assert os.environ["HEADLESS"] == "false"
+
     def test_dispatches_to_run_noninteractive(self):
         instance = MagicMock()
         instance.run_noninteractive.return_value = 0
@@ -169,9 +199,7 @@ class TestMainDispatch:
     def test_keyboard_interrupt_during_construction_exits_130(self, capsys):
         """The guard wraps CampaignRunner() construction too — __init__ only
         catches Exception, so a Ctrl-C during it must reach main()'s guard."""
-        with patch.object(
-            linkedin_run, "CampaignRunner", side_effect=KeyboardInterrupt()
-        ):
+        with patch.object(linkedin_run, "CampaignRunner", side_effect=KeyboardInterrupt()):
             rc = linkedin_run.main(["--campaign", "Tech Leads"])
         assert rc == 130
         assert "Interrupted" in capsys.readouterr().err
@@ -205,19 +233,13 @@ class TestMainDispatch:
             return runner
 
         with caplog.at_level(logging.INFO, logger="linkedin_run"):
-            with patch.object(
-                linkedin_run, "CampaignRunner", side_effect=_real_runner
-            ):
+            with patch.object(linkedin_run, "CampaignRunner", side_effect=_real_runner):
                 rc = linkedin_run.main(["--campaign", "1"])
 
         assert rc == 1
         captured = capsys.readouterr()
-        error_lines = [
-            line for line in captured.err.splitlines() if line.startswith("Error:")
-        ]
-        assert error_lines == [
-            "Error: (sqlite3.OperationalError) database is locked"
-        ]
+        error_lines = [line for line in captured.err.splitlines() if line.startswith("Error:")]
+        assert error_lines == ["Error: (sqlite3.OperationalError) database is locked"]
         assert "[SQL:" not in captured.err
         assert "Traceback" not in captured.err
         assert "Traceback" not in captured.out
@@ -226,14 +248,10 @@ class TestMainDispatch:
         # carries the failure signal into the dedicated errors.log while
         # opting out of the console handler (stdout carries progress only).
         assert any(r.exc_info for r in caplog.records)
-        error_records = [
-            r for r in caplog.records if r.levelno >= logging.ERROR
-        ]
+        error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert error_records
         assert all(not r.exc_info for r in error_records)
-        assert all(
-            getattr(r, "console", True) is False for r in error_records
-        )
+        assert all(getattr(r, "console", True) is False for r in error_records)
 
 
 # ---------------------------------------------------------------------------
@@ -356,9 +374,7 @@ class TestRunNoninteractive:
     def test_inactive_campaign_exits_nonzero(self, capsys):
         """A deactivated campaign must not keep sending from cron — the
         interactive/TUI flows only ever offer active campaigns."""
-        campaign = SimpleNamespace(
-            id=1, name="Paused", daily_limit=20, active=False
-        )
+        campaign = SimpleNamespace(id=1, name="Paused", daily_limit=20, active=False)
         runner = _bare_runner()
         runner.db_manager = _FakeDB([campaign])
         runner.settings = _settings(valid=True)
@@ -404,9 +420,7 @@ class TestRunNoninteractive:
             rc = runner.run_noninteractive("Growth", max_invites=3)
 
         assert rc == 0
-        runner._run_campaign_automation.assert_called_once_with(
-            campaign, 100, ANY, max_sends=3
-        )
+        runner._run_campaign_automation.assert_called_once_with(campaign, 100, ANY, max_sends=3)
 
     def test_defaults_max_to_campaign_daily_limit(self):
         campaign = SimpleNamespace(id=7, name="Growth", daily_limit=12)
@@ -422,9 +436,7 @@ class TestRunNoninteractive:
             rc = runner.run_noninteractive("7")  # no --max
 
         assert rc == 0
-        runner._run_campaign_automation.assert_called_once_with(
-            campaign, 50, ANY, max_sends=12
-        )
+        runner._run_campaign_automation.assert_called_once_with(campaign, 50, ANY, max_sends=12)
 
     def test_defaults_max_through_shared_rule_when_limit_invalid(self):
         """An invalid campaign daily_limit falls back to the env default via
@@ -449,9 +461,7 @@ class TestRunNoninteractive:
             rc = runner.run_noninteractive("7")  # no --max
 
         assert rc == 0
-        runner._run_campaign_automation.assert_called_once_with(
-            campaign, 50, ANY, max_sends=25
-        )
+        runner._run_campaign_automation.assert_called_once_with(campaign, 50, ANY, max_sends=25)
 
     def test_safety_stop_exits_nonzero(self, capsys):
         """A protective CAPTCHA/challenge stop must fail the scheduled run —
@@ -479,6 +489,30 @@ class TestRunNoninteractive:
         assert rc != 0
         err = capsys.readouterr().err
         assert "CAPTCHA" in err
+
+    @pytest.mark.parametrize("status", ["failed", "partial_success"])
+    def test_failed_or_partial_run_exits_nonzero(self, status, capsys):
+        campaign = SimpleNamespace(id=7, name="Growth", daily_limit=12)
+        runner = _bare_runner()
+        runner.db_manager = _FakeDB([campaign])
+        runner.settings = _settings(valid=True)
+        runner._run_campaign_automation = MagicMock(name="core")
+
+        with patch.object(
+            runner_module.asyncio,
+            "run",
+            side_effect=lambda coro: {
+                "status": status,
+                "sent": 1 if status == "partial_success" else 0,
+                "possibly_sent": 0,
+                "failed": 4,
+                "profiles": 5,
+            },
+        ):
+            rc = runner.run_noninteractive("7")
+
+        assert rc != 0
+        assert "failed" in capsys.readouterr().err.lower()
 
     def test_cancelled_stop_exits_zero_with_partial_summary(self, capsys):
         """A user-requested stop is a normal partial completion (issue #65):

@@ -39,6 +39,7 @@ from automation.linkedin_mappings import (
 # Location Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestLocationMappings:
     """Test location mapping functions."""
@@ -119,12 +120,15 @@ class TestLocationMappings:
             assert isinstance(name, str)
             assert isinstance(urn, str)
 
-    @pytest.mark.parametrize("location,expected_urn", [
-        ("San Francisco Bay Area", "90000084"),
-        ("Greater Boston Area", "105646813"),
-        ("United States", "103644278"),
-        ("Any", ""),
-    ])
+    @pytest.mark.parametrize(
+        "location,expected_urn",
+        [
+            ("San Francisco Bay Area", "90000084"),
+            ("Greater Boston Area", "105646813"),
+            ("United States", "103644278"),
+            ("Any", ""),
+        ],
+    )
     def test_get_location_urn_parametrized(self, location, expected_urn):
         """Parametrized test for location URN retrieval."""
         assert get_location_urn(location) == expected_urn
@@ -133,6 +137,7 @@ class TestLocationMappings:
 # ============================================================================
 # Network Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestNetworkMappings:
@@ -190,11 +195,14 @@ class TestNetworkMappings:
             assert value.startswith('["')
             assert value.endswith('"]')
 
-    @pytest.mark.parametrize("display_name,expected_value", [
-        ("1st degree connections only", '["F"]'),
-        ("1st + 2nd degree connections", '["F","S"]'),
-        ("1st, 2nd + 3rd degree connections", '["F","S","O"]'),
-    ])
+    @pytest.mark.parametrize(
+        "display_name,expected_value",
+        [
+            ("1st degree connections only", '["F"]'),
+            ("1st + 2nd degree connections", '["F","S"]'),
+            ("1st, 2nd + 3rd degree connections", '["F","S","O"]'),
+        ],
+    )
     def test_get_network_value_parametrized(self, display_name, expected_value):
         """Parametrized test for network value retrieval."""
         assert get_network_value(display_name) == expected_value
@@ -203,6 +211,7 @@ class TestNetworkMappings:
 # ============================================================================
 # Industry Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestIndustryMappings:
@@ -253,11 +262,7 @@ class TestIndustryMappings:
 
     def test_get_industry_ids_for_multiple_with_invalid_industry(self):
         """Test that invalid industries are filtered out."""
-        ids = get_industry_ids_for_multiple([
-            "Computer Software",
-            "NonExistent",
-            "Internet"
-        ])
+        ids = get_industry_ids_for_multiple(["Computer Software", "NonExistent", "Internet"])
         assert ids == "4,6"
 
     def test_get_industry_ids_for_multiple_empty_list(self):
@@ -306,13 +311,16 @@ class TestIndustryMappings:
             assert isinstance(name, str)
             assert isinstance(id, str)
 
-    @pytest.mark.parametrize("industry,expected_id", [
-        ("Computer Software", "4"),
-        ("Internet", "6"),
-        ("Information Technology & Services", "96"),
-        ("Financial Services", "43"),
-        ("Any", ""),
-    ])
+    @pytest.mark.parametrize(
+        "industry,expected_id",
+        [
+            ("Computer Software", "4"),
+            ("Internet", "6"),
+            ("Information Technology & Services", "96"),
+            ("Financial Services", "43"),
+            ("Any", ""),
+        ],
+    )
     def test_get_industry_id_parametrized(self, industry, expected_id):
         """Parametrized test for industry ID retrieval."""
         assert get_industry_id(industry) == expected_id
@@ -321,6 +329,7 @@ class TestIndustryMappings:
 # ============================================================================
 # Helper Functions Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestHelperFunctions:
@@ -361,16 +370,19 @@ class TestHelperFunctions:
         result = format_ids_for_url("4,,6")
         assert result == '["4","6"]'
 
-    @pytest.mark.parametrize("input_ids,expected_output", [
-        ("4", '["4"]'),
-        ("4,6", '["4","6"]'),
-        ("4,6,96", '["4","6","96"]'),
-        ("4, 6, 96", '["4","6","96"]'),
-        ("", ""),
-        ("  ", ""),
-        ("4,", '["4"]'),
-        ("4,,6", '["4","6"]'),
-    ])
+    @pytest.mark.parametrize(
+        "input_ids,expected_output",
+        [
+            ("4", '["4"]'),
+            ("4,6", '["4","6"]'),
+            ("4,6,96", '["4","6","96"]'),
+            ("4, 6, 96", '["4","6","96"]'),
+            ("", ""),
+            ("  ", ""),
+            ("4,", '["4"]'),
+            ("4,,6", '["4","6"]'),
+        ],
+    )
     def test_format_ids_for_url_parametrized(self, input_ids, expected_output):
         """Parametrized test for ID formatting."""
         assert format_ids_for_url(input_ids) == expected_output
@@ -379,6 +391,7 @@ class TestHelperFunctions:
 # ============================================================================
 # Constants Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestConstants:
@@ -429,6 +442,7 @@ class TestConstants:
 # Edge Cases and Integration Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestEdgeCases:
     """Test edge cases and boundary conditions."""
@@ -443,16 +457,18 @@ class TestEdgeCases:
         ids = [id for _, id in INDUSTRY_CHOICES if id]  # Exclude "Any"
         assert len(ids) == len(set(ids)), "Duplicate IDs found in INDUSTRY_CHOICES"
 
-    @pytest.mark.parametrize("mapping_name,mapping", [
-        ("LOCATION_MAPPING", LOCATION_MAPPING),
-        ("INDUSTRY_MAPPING", INDUSTRY_MAPPING),
-        ("COMMON_COMPANIES", COMMON_COMPANIES),
-    ])
+    @pytest.mark.parametrize(
+        "mapping_name,mapping",
+        [
+            ("LOCATION_MAPPING", LOCATION_MAPPING),
+            ("INDUSTRY_MAPPING", INDUSTRY_MAPPING),
+            ("COMMON_COMPANIES", COMMON_COMPANIES),
+        ],
+    )
     def test_mapping_codes_are_unique(self, mapping_name, mapping):
         """Two names sharing one code means at least one of them is wrong."""
         codes = list(mapping.values())
-        dupes = {c: [n for n, v in mapping.items() if v == c]
-                 for c in codes if codes.count(c) > 1}
+        dupes = {c: [n for n, v in mapping.items() if v == c] for c in codes if codes.count(c) > 1}
         assert not dupes, f"Duplicate codes in {mapping_name}: {dupes}"
 
     def test_location_mapping_consistency_with_choices(self):
@@ -472,6 +488,7 @@ class TestEdgeCases:
     def test_network_values_are_valid_json_arrays(self):
         """Test that network values are valid JSON array format."""
         import json
+
         for _, value in NETWORK_CHOICES:
             try:
                 parsed = json.loads(value)
@@ -517,6 +534,7 @@ class TestEdgeCases:
 # ============================================================================
 # Performance and Scale Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestPerformance:

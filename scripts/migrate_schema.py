@@ -24,6 +24,7 @@ from pathlib import Path
 DB_PATH_HOME = Path.home() / ".linkedin-networking-cli" / "linkedin_networking.db"
 DB_PATH_LOCAL = Path.cwd() / "linkedin_networking.db"
 
+
 def get_database_path():
     """Find the actual database path"""
     if DB_PATH_LOCAL.exists():
@@ -34,6 +35,7 @@ def get_database_path():
         # Default to home directory path (will be created there)
         return DB_PATH_HOME
 
+
 DB_PATH = get_database_path()
 
 # SQL statements to add new columns
@@ -41,15 +43,14 @@ MIGRATION_STATEMENTS = [
     # Location fields (new format)
     "ALTER TABLE campaign ADD COLUMN geo_urn TEXT;",
     "ALTER TABLE campaign ADD COLUMN location_display TEXT;",
-
     # Industry fields (new format)
     "ALTER TABLE campaign ADD COLUMN industry_ids TEXT;",
     "ALTER TABLE campaign ADD COLUMN industry_display TEXT;",
-
     # Network filter (connection degree)
-    "ALTER TABLE campaign ADD COLUMN network TEXT DEFAULT '[\"F\",\"S\"]';",
+    'ALTER TABLE campaign ADD COLUMN network TEXT DEFAULT \'["F","S"]\';',
     "ALTER TABLE campaign ADD COLUMN network_display TEXT DEFAULT '1st + 2nd degree connections';",
 ]
+
 
 def check_database_exists():
     """Check if database file exists"""
@@ -59,11 +60,13 @@ def check_database_exists():
         return False
     return True
 
+
 def check_column_exists(cursor, table_name, column_name):
     """Check if a column exists in a table"""
     cursor.execute(f"PRAGMA table_info({table_name})")
     columns = [row[1] for row in cursor.fetchall()]
     return column_name in columns
+
 
 def migrate_schema(dry_run=False):
     """Migrate database schema by adding new columns"""
@@ -82,6 +85,7 @@ def migrate_schema(dry_run=False):
         print("🔍 DRY RUN MODE - No changes will be made")
         print()
 
+    conn = None
     try:
         # Connect to database
         conn = sqlite3.connect(DB_PATH)
@@ -97,7 +101,7 @@ def migrate_schema(dry_run=False):
             "industry_ids",
             "industry_display",
             "network",
-            "network_display"
+            "network_display",
         ]
 
         columns_to_add = []
@@ -115,7 +119,6 @@ def migrate_schema(dry_run=False):
         if not columns_to_add:
             print()
             print("✅ All columns already exist. No migration needed!")
-            conn.close()
             return
 
         print(f"📝 Columns to add: {', '.join(columns_to_add)}")
@@ -163,8 +166,6 @@ def migrate_schema(dry_run=False):
             pk_str = " PRIMARY KEY" if pk else ""
             print(f"  {name}: {type_} {nullable}{default_str}{pk_str}")
 
-        conn.close()
-
         print()
         print("=" * 60)
         if dry_run:
@@ -181,6 +182,10 @@ def migrate_schema(dry_run=False):
     except Exception as e:
         print(f"❌ Unexpected error: {e}")
         sys.exit(1)
+    finally:
+        if conn is not None:
+            conn.close()
+
 
 def reset_database():
     """Delete the database file to start fresh"""
@@ -191,20 +196,17 @@ def reset_database():
     else:
         print("ℹ️  Database doesn't exist yet.")
 
+
 def main():
     """Main entry point"""
-    parser = argparse.ArgumentParser(
-        description="Migrate LinkedIn Networking CLI database schema"
-    )
+    parser = argparse.ArgumentParser(description="Migrate LinkedIn Networking CLI database schema")
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Show what would be done without making changes"
+        "--dry-run", action="store_true", help="Show what would be done without making changes"
     )
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Delete database and start fresh (WARNING: loses all data!)"
+        help="Delete database and start fresh (WARNING: loses all data!)",
     )
 
     args = parser.parse_args()
@@ -222,6 +224,7 @@ def main():
     except Exception as e:
         print(f"\n❌ Migration failed: {e}")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

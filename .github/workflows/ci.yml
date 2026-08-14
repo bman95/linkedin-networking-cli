@@ -22,9 +22,16 @@ jobs:
         run: uv sync --extra dev
 
       - name: Lint (ruff)
-        # Non-blocking for now: the codebase has pre-existing findings.
-        continue-on-error: true
         run: uv run ruff check .
 
+      - name: Format (ruff)
+        run: uv run ruff format --check .
+
+      - name: Type check (mypy)
+        run: uv run mypy src linkedin_run.py linkedin_tui.py
+
       - name: Run tests
-        run: uv run pytest --cov-fail-under=65
+        run: uv run pytest --cov-fail-under=85
+
+      - name: Build package
+        run: uv build

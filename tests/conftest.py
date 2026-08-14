@@ -39,6 +39,7 @@ from database.operations import DatabaseManager
 # Database Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def temp_db_path() -> Generator[Path]:
     """Create a temporary database path for testing."""
@@ -84,6 +85,7 @@ def db_manager(temp_db_path) -> Generator[DatabaseManager]:
 # ============================================================================
 # Model Fixtures - Sample Data
 # ============================================================================
+
 
 @pytest.fixture
 def sample_campaign() -> Campaign:
@@ -146,6 +148,7 @@ def sample_settings() -> Settings:
 # Settings Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def mock_env_vars(monkeypatch, temp_db_path):
     """Mock environment variables for testing."""
@@ -167,6 +170,7 @@ def app_settings(mock_env_vars, temp_db_path) -> AppSettings:
 # ============================================================================
 # Playwright/Browser Mocks
 # ============================================================================
+
 
 @pytest.fixture
 def mock_page():
@@ -281,6 +285,7 @@ def mock_element():
 # LinkedIn Automation Mocks
 # ============================================================================
 
+
 @pytest.fixture
 def mock_linkedin_automation(mock_page, db_manager, app_settings):
     """Create a mock LinkedInAutomation instance."""
@@ -310,10 +315,12 @@ def mock_profile_data():
 # Utility Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def freeze_time():
     """Fixture to freeze time for consistent datetime testing."""
     from freezegun import freeze_time as _freeze_time
+
     frozen_time = datetime(2025, 1, 15, 12, 0, 0, tzinfo=UTC)
     with _freeze_time(frozen_time):
         yield frozen_time
@@ -323,6 +330,7 @@ def freeze_time():
 def caplog_debug(caplog):
     """Configure caplog to capture DEBUG level logs."""
     import logging
+
     caplog.set_level(logging.DEBUG)
     return caplog
 
@@ -330,6 +338,7 @@ def caplog_debug(caplog):
 # ============================================================================
 # Parametrized Test Data
 # ============================================================================
+
 
 @pytest.fixture(params=["active", "paused", "completed"])
 def campaign_status(request):
@@ -346,6 +355,7 @@ def contact_status(request):
 # ============================================================================
 # Cleanup Hooks
 # ============================================================================
+
 
 @pytest.fixture(autouse=True)
 def isolate_app_home(tmp_path, monkeypatch):
@@ -375,6 +385,7 @@ def isolate_diagnostics_artifacts(tmp_path, monkeypatch):
     # the module global counter.
     try:
         from automation.diagnostics import reset_anomaly_rate_limit
+
         reset_anomaly_rate_limit()
     except Exception:
         pass

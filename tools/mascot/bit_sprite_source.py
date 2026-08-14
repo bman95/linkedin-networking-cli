@@ -314,7 +314,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         type=int,
         default=DEFAULT_COLS,
         help="Output width in terminal columns. Canonical exact value: 160. "
-             "Use 128 or 96 for smaller terminals.",
+        "Use 128 or 96 for smaller terminals.",
     )
     parser.add_argument(
         "--fit",

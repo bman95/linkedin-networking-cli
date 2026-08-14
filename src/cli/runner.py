@@ -68,9 +68,7 @@ class CampaignRunner:
             if not login_ok:
                 return {"status": "login_failed"}
 
-            progress_update(
-                f"Searching for up to {search_limit} targeted profiles..."
-            )
+            progress_update(f"Searching for up to {search_limit} targeted profiles...")
             results = await automation.search_and_connect(
                 campaign,
                 limit=search_limit,
@@ -103,8 +101,7 @@ class CampaignRunner:
         def _ambiguous(matches):
             ids = ", ".join(str(campaign_get_field(c, "id", "?")) for c in matches)
             return ValueError(
-                f"campaign name '{ref}' is ambiguous (ids: {ids}); "
-                "use --campaign <id> instead."
+                f"campaign name '{ref}' is ambiguous (ids: {ids}); use --campaign <id> instead."
             )
 
         def _match(predicate):
@@ -200,8 +197,7 @@ class CampaignRunner:
             print(message, flush=True)
 
         progress_update(
-            f"Starting run for '{campaign_name}' "
-            f"(up to {max_sends} invitations this run)..."
+            f"Starting run for '{campaign_name}' (up to {max_sends} invitations this run)..."
         )
 
         try:
@@ -213,7 +209,8 @@ class CampaignRunner:
         except Exception as exc:
             # Keep the traceback in the file logs; the console stays clean.
             logger.info(
-                "Automation stopped during non-interactive run: %s", exc,
+                "Automation stopped during non-interactive run: %s",
+                exc,
                 exc_info=True,
             )
             headline, evidence_ref = describe_automation_error(
@@ -231,9 +228,7 @@ class CampaignRunner:
             failed = result.get("failed", 0)
             existing = result.get("existing", 0)
             profiles_found = result.get("profiles", 0)
-            total = result.get(
-                "total_processed", sent + possibly_sent + failed + existing
-            )
+            total = result.get("total_processed", sent + possibly_sent + failed + existing)
             progress_update(
                 "Run complete — "
                 f"scanned {profiles_found}, sent {sent}, "
@@ -241,17 +236,24 @@ class CampaignRunner:
                 f"failures {failed}, total processed {total}."
             )
             return 0
+        if status in {"failed", "partial_success"}:
+            sent = result.get("sent", 0)
+            possibly_sent = result.get("possibly_sent", 0)
+            failed = result.get("failed", 0)
+            print(
+                "Error: campaign finished with failed profile actions "
+                f"(sent {sent}, possibly sent {possibly_sent}, failed {failed}).",
+                file=sys.stderr,
+            )
+            return 1
         if status == "login_failed":
             print(
-                "Error: login to LinkedIn failed. Verify credentials and any "
-                "multi-factor prompts.",
+                "Error: login to LinkedIn failed. Verify credentials and any multi-factor prompts.",
                 file=sys.stderr,
             )
             return 1
         if status == "no_profiles":
-            progress_update(
-                "No profiles matched the campaign criteria. Review the filters."
-            )
+            progress_update("No profiles matched the campaign criteria. Review the filters.")
             return 0
         if status == "cancelled":
             sent = result.get("sent", 0)

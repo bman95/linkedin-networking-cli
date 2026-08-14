@@ -7,6 +7,7 @@ covered under ``source = ["src"]``.
 """
 
 import csv
+import os
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +41,12 @@ def csv_value(value: Any) -> str:
         return ""
     if isinstance(value, datetime):
         return value.isoformat()
-    return str(value)
+    rendered = str(value)
+    if isinstance(value, str) and rendered.lstrip(" \t\r").startswith(("=", "+", "-", "@")):
+        return f"'{rendered}"
+    if isinstance(value, str) and rendered.startswith(("\t", "\r")):
+        return f"'{rendered}"
+    return rendered
 
 
 def acceptance_rate(sent: int, accepted: int) -> float:
@@ -67,6 +73,12 @@ def map_search_and_connect_result(results: dict) -> dict:
         return {**results, "status": "safety_stop"}
     if results.get("scanned", 0) == 0:
         return {**results, "status": "no_profiles"}
+    failed = results.get("failed", 0)
+    completed = results.get("sent", 0) + results.get("possibly_sent", 0)
+    if failed and not completed:
+        return {**results, "status": "failed"}
+    if failed:
+        return {**results, "status": "partial_success"}
     return {**results, "status": "success"}
 
 
@@ -87,9 +99,10 @@ CONTACT_CSV_FIELDS = (
 
 def contacts_csv_filename(campaign_name: str) -> str:
     """Default ``<safe-name>_contacts_<timestamp>.csv`` filename for an export."""
-    safe = "".join(
-        c if c.isalnum() or c in ("-", "_") else "_" for c in campaign_name
-    ).strip("_") or "campaign"
+    safe = (
+        "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in campaign_name).strip("_")
+        or "campaign"
+    )
     # Campaign.name is unbounded; truncate so the final filename can't
     # exceed common filesystem limits (255 bytes).
     safe = safe[:80]
@@ -104,7 +117,11 @@ def write_contacts_csv(path: str | Path, contacts: Iterable[Any]) -> None:
     caller's concern; this owns only the writing. Contacts may be SQLModel
     objects or plain dicts (see :func:`campaign_get_field`).
     """
-    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+    output_path = Path(path)
+    output_path.touch(mode=0o600, exist_ok=True)
+    output_path.chmod(0o600)
+    descriptor = os.open(output_path, os.O_WRONLY | os.O_TRUNC)
+    with os.fdopen(descriptor, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(CONTACT_CSV_FIELDS))
         writer.writeheader()
         for contact in contacts:

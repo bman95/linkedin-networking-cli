@@ -32,16 +32,16 @@ BRAND_BLUE = "#0A66C2"
 # theming machinery.
 LINKEDIN_THEME = Theme(
     name="linkedin",
-    primary=BRAND_BLUE,        # brand identity: solid fills, focus, active state
-    secondary="#4D9FFF",       # brighter blue: text accents/links on dark
-    accent="#4D9FFF",          # bright accent for headings/marks (legible on dark)
-    success="#4FB477",         # calm green: healthy/active states, good rates
-    warning="#E0A65B",         # amber: quota approaching, caution states
-    error="#E5615B",           # soft red: error / degraded states
-    foreground="#E6E8EB",      # body text — neutral, not stark white
-    background="#000000",      # app background — true black
-    surface="#050506",         # screen surface — effectively true black
-    panel="#101114",           # elevated cards / panels — near-neutral dark
+    primary=BRAND_BLUE,  # brand identity: solid fills, focus, active state
+    secondary="#4D9FFF",  # brighter blue: text accents/links on dark
+    accent="#4D9FFF",  # bright accent for headings/marks (legible on dark)
+    success="#4FB477",  # calm green: healthy/active states, good rates
+    warning="#E0A65B",  # amber: quota approaching, caution states
+    error="#E5615B",  # soft red: error / degraded states
+    foreground="#E6E8EB",  # body text — neutral, not stark white
+    background="#000000",  # app background — true black
+    surface="#050506",  # screen surface — effectively true black
+    panel="#101114",  # elevated cards / panels — near-neutral dark
     dark=True,
     variables={
         # Muted captions and status lines (the ``$text-muted`` token). The

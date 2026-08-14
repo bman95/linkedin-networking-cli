@@ -30,8 +30,11 @@ async def wait_home_status(pilot, needle: str, tries: int = 60) -> str:
 @pytest.mark.unit
 def test_home_summary_line_unconfigured():
     line = HomeSummary(
-        configured=False, campaigns=None, used_today=None,
-        active_limits=None, db_ok=True,
+        configured=False,
+        campaigns=None,
+        used_today=None,
+        active_limits=None,
+        db_ok=True,
     ).line()
     assert "Not configured" in line
     assert "LINKEDIN_EMAIL" in line
@@ -43,8 +46,11 @@ def test_home_summary_line_multiple_active_campaigns():
     global, so any aggregate of per-campaign caps would misread as a combined
     budget enforcement cannot honor."""
     line = HomeSummary(
-        configured=True, campaigns=3, used_today=7,
-        active_limits=(80, 20), db_ok=True,
+        configured=True,
+        campaigns=3,
+        used_today=7,
+        active_limits=(80, 20),
+        db_ok=True,
     ).line()
     assert "3 campaigns" in line
     assert "7 sent today" in line
@@ -56,8 +62,11 @@ def test_home_summary_line_multiple_active_campaigns():
 @pytest.mark.unit
 def test_home_summary_line_single_active_campaign():
     line = HomeSummary(
-        configured=True, campaigns=1, used_today=4,
-        active_limits=(80,), db_ok=True,
+        configured=True,
+        campaigns=1,
+        used_today=4,
+        active_limits=(80,),
+        db_ok=True,
     ).line()
     assert "4 sent today" in line
     assert "limit 80 (1 active campaign)" in line
@@ -69,8 +78,11 @@ def test_home_summary_line_single_active_campaign_at_cap():
     """At/over the single active campaign's cap the exhausted state is called
     out — enforcement (used >= limit) would stop a run started now."""
     line = HomeSummary(
-        configured=True, campaigns=1, used_today=20,
-        active_limits=(20,), db_ok=True,
+        configured=True,
+        campaigns=1,
+        used_today=20,
+        active_limits=(20,),
+        db_ok=True,
     ).line()
     assert "20 sent today" in line
     assert "limit 20 (1 active campaign) — daily limit reached" in line
@@ -80,8 +92,11 @@ def test_home_summary_line_single_active_campaign_at_cap():
 def test_home_summary_line_without_active_campaigns():
     """With nothing active there is no binding limit to show — just the count."""
     line = HomeSummary(
-        configured=True, campaigns=2, used_today=7,
-        active_limits=(), db_ok=True,
+        configured=True,
+        campaigns=2,
+        used_today=7,
+        active_limits=(),
+        db_ok=True,
     ).line()
     assert "7 sent today" in line
     assert "limit" not in line
@@ -91,8 +106,11 @@ def test_home_summary_line_without_active_campaigns():
 @pytest.mark.unit
 def test_home_summary_line_degraded():
     line = HomeSummary(
-        configured=True, campaigns=None, used_today=None,
-        active_limits=None, db_ok=False,
+        configured=True,
+        campaigns=None,
+        used_today=None,
+        active_limits=None,
+        db_ok=False,
     ).line()
     assert "database unavailable" in line
 
@@ -134,9 +152,7 @@ async def test_home_summary_reports_counts_when_configured(
 
 
 @pytest.mark.unit
-async def test_home_summary_degraded_without_db(
-    db_manager: DatabaseManager, monkeypatch
-):
+async def test_home_summary_degraded_without_db(db_manager: DatabaseManager, monkeypatch):
     """A degraded app (no DB) still renders a friendly summary."""
     from config.settings import AppSettings
 
@@ -223,7 +239,10 @@ def test_home_shrinks_to_four_destinations():
     from tui.nav import HOME_ITEMS
 
     assert [item.key for item in HOME_ITEMS] == [
-        "dashboard", "campaigns", "create", "settings",
+        "dashboard",
+        "campaigns",
+        "create",
+        "settings",
     ]
 
 

@@ -45,6 +45,7 @@ snapped to the surface background).
 
 Run:  uv run --with pillow python generate_large.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -56,10 +57,10 @@ import bit_sprite_source as s  # noqa: E402
 # ---------------------------------------------------------------------------
 # Geometry
 # ---------------------------------------------------------------------------
-CROP = (24, 23, 135, 125)          # inclusive bbox of the robot (112 x 103 px)
-MEDIAN_UNIT = 2.5                  # only used to subdivide flat (edge-free) gaps
-MERGE_DIST = 2.0                   # peaks closer than this are one AA boundary
-PEAK_THR = 0.03                    # min peak energy, fraction of profile max
+CROP = (24, 23, 135, 125)  # inclusive bbox of the robot (112 x 103 px)
+MEDIAN_UNIT = 2.5  # only used to subdivide flat (edge-free) gaps
+MERGE_DIST = 2.0  # peaks closer than this are one AA boundary
+PEAK_THR = 0.03  # min peak energy, fraction of profile max
 
 # ---------------------------------------------------------------------------
 # Palette (snap every visible pixel to nearest; dark -> surface background)
@@ -115,17 +116,11 @@ def _profile(px, axis):
     g = []
     if axis == "x":
         for x in range(x0, x1):
-            e = sum(
-                abs(px[y][x][c] - px[y][x + 1][c])
-                for y in range(y0, y1 + 1) for c in range(3)
-            )
-            g.append((x + 1.0, e))     # boundary sits between x and x+1
+            e = sum(abs(px[y][x][c] - px[y][x + 1][c]) for y in range(y0, y1 + 1) for c in range(3))
+            g.append((x + 1.0, e))  # boundary sits between x and x+1
     else:
         for y in range(y0, y1):
-            e = sum(
-                abs(px[y][x][c] - px[y + 1][x][c])
-                for x in range(x0, x1 + 1) for c in range(3)
-            )
+            e = sum(abs(px[y][x][c] - px[y + 1][x][c]) for x in range(x0, x1 + 1) for c in range(3))
             g.append((y + 1.0, e))
     return g
 
@@ -187,11 +182,7 @@ def _cell_weights(a0, a1, b0, b1):
             out.append((v, max(d - 0.25, 0.05)))
         return out or [(min(amax, max(amin, int((lo + hi) / 2))), 1.0)]
 
-    return [
-        (x, y, wx * wy)
-        for y, wy in axis(b0, b1, y0, y1)
-        for x, wx in axis(a0, a1, x0, x1)
-    ]
+    return [(x, y, wx * wy) for y, wy in axis(b0, b1, y0, y1) for x, wx in axis(a0, a1, x0, x1)]
 
 
 def _purity(c):
@@ -222,8 +213,8 @@ def _sample_cell(px, a0, a1, b0, b1):
     return best, best_w / total_w
 
 
-REFINE_BELOW = 0.60      # refine cells whose colour explains less than this
-JITTER = 0.8             # max local boundary shift, px (< half a 2.5px unit)
+REFINE_BELOW = 0.60  # refine cells whose colour explains less than this
+JITTER = 0.8  # max local boundary shift, px (< half a 2.5px unit)
 
 
 def build_native_grid():
@@ -232,7 +223,7 @@ def build_native_grid():
     gx = _grid_lines(_profile(px, "x"), float(x0), float(x1 + 1))
     gy = _grid_lines(_profile(px, "y"), float(y0), float(y1 + 1))
 
-    grid = []                              # rows of (name, rgb)
+    grid = []  # rows of (name, rgb)
     refined = 0
     for r in range(len(gy) - 1):
         row = []
@@ -253,8 +244,10 @@ def build_native_grid():
                                     continue
                                 n2, f2 = _sample_cell(
                                     px,
-                                    gx[c] + da0, gx[c + 1] + da1,
-                                    gy[r] + db0, gy[r + 1] + db1,
+                                    gx[c] + da0,
+                                    gx[c + 1] + da1,
+                                    gy[r] + db0,
+                                    gy[r + 1] + db1,
                                 )
                                 if (f2, -shift) > (best[0], -best[1]):
                                     best = (f2, shift, n2)
@@ -392,12 +385,9 @@ def module_source() -> str:
     markup = render_markup(grid)
     lines = markup.split("\n")
     body = "\n".join(
-        "    " + repr(line + ("\n" if i < len(lines) - 1 else ""))
-        for i, line in enumerate(lines)
+        "    " + repr(line + ("\n" if i < len(lines) - 1 else "")) for i, line in enumerate(lines)
     )
-    return _MODULE_TEMPLATE.format(
-        cols=len(grid[0]), rows=(len(grid) + 1) // 2, body=body
-    )
+    return _MODULE_TEMPLATE.format(cols=len(grid[0]), rows=(len(grid) + 1) // 2, body=body)
 
 
 # ---------------------------------------------------------------------------

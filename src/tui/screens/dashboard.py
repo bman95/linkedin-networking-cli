@@ -94,9 +94,7 @@ class DashboardScreen(BaseScreen):
                         yield Static(label, classes="stat-label")
                         yield Static("—", classes="stat-value", id=f"value-{card_id}")
             yield Static("RECENT CAMPAIGNS", classes="eyebrow")
-            yield DataTable(
-                id="dashboard-recent", zebra_stripes=True, cursor_type="row"
-            )
+            yield DataTable(id="dashboard-recent", zebra_stripes=True, cursor_type="row")
             yield Button("Refresh", id="dashboard-refresh", classes="flat-button")
         yield Static("Loading dashboard…", id="dashboard-status", classes="status-line")
 
@@ -148,8 +146,11 @@ class DashboardScreen(BaseScreen):
         Purely informational — there is no configured weekly budget anymore.
         Degrades to ``None`` rather than crashing the whole dashboard.
         """
+        db_manager = self._db_manager
+        if db_manager is None:
+            return None
         try:
-            return self._db_manager.get_weekly_connection_count()
+            return db_manager.get_weekly_connection_count()
         except Exception:
             logger.debug("Could not resolve weekly usage; omitting", exc_info=True)
             return None
@@ -170,7 +171,10 @@ class DashboardScreen(BaseScreen):
             # date would raise).
             return (c.last_run or c.created_at) or datetime.min
 
-        all_stats = self._db_manager.get_all_campaign_contact_stats()
+        db_manager = self._db_manager
+        if db_manager is None:
+            return []
+        all_stats = db_manager.get_all_campaign_contact_stats()
         ordered = sorted(campaigns, key=_key, reverse=True)[:RECENT_LIMIT]
         rows = []
         for c in ordered:
@@ -206,9 +210,7 @@ class DashboardScreen(BaseScreen):
         self._fill_cards(data)
         self._fill_recent(data.recent)
         if data.stats.get("total_campaigns", 0) == 0:
-            status.update(
-                "No campaigns yet. Use New Campaign on Home to add one."
-            )
+            status.update("No campaigns yet. Use New Campaign on Home to add one.")
         else:
             status.update("Updated.")
 

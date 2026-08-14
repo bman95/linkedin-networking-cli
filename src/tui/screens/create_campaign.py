@@ -81,9 +81,7 @@ class CreateCampaignScreen(CampaignFormScreen):
 
     # Textual's handler-name derivation collapses "AIAssist" to "aiassist"
     # (no underscore before "Assist") — this name is NOT a typo of the class.
-    def on_campaign_aiassist_panel_extracted(
-        self, event: CampaignAIAssistPanel.Extracted
-    ) -> None:
+    def on_campaign_aiassist_panel_extracted(self, event: CampaignAIAssistPanel.Extracted) -> None:
         if self._created:
             return  # a late extraction after a successful create is a no-op
         applied, flagged = fill_form_from_extraction(self, event.result)

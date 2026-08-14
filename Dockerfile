@@ -6,6 +6,10 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 # Keep Playwright browsers in a fixed, world-readable location so they are
 # usable by the non-root runtime user.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# The image installs Playwright Chromium only. Keep runtime defaults aligned
+# with that installed binary and with the container's lack of a display server.
+ENV PLAYWRIGHT_BROWSER_CHANNEL=chromium
+ENV HEADLESS=1
 
 WORKDIR /app
 
@@ -27,5 +31,6 @@ USER appuser
 ENV PATH="/app/.venv/bin:$PATH"
 
 # LINKEDIN_EMAIL and LINKEDIN_PASSWORD are read from the environment at runtime, e.g.:
-#   docker run --rm -it -e LINKEDIN_EMAIL=... -e LINKEDIN_PASSWORD=... linkedin-networking-cli
+#   docker run --rm -it -v linkedin-networking-data:/home/appuser/.linkedin-networking-cli \
+#     -e LINKEDIN_EMAIL=... -e LINKEDIN_PASSWORD=... linkedin-networking-cli
 CMD ["linkedin-tui"]

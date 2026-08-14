@@ -5,6 +5,17 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from utils.permissions import ensure_private_directory, restrict_permissions
+
+
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    """Rotating handler whose active log is owner-readable only."""
+
+    def _open(self):
+        stream = super()._open()
+        restrict_permissions(Path(self.baseFilename), 0o600)
+        return stream
+
 
 class LoggerSetup:
     """Configure and manage application-wide logging."""
@@ -40,7 +51,7 @@ class LoggerSetup:
             log_dir = Path.home() / ".linkedin-networking-cli" / "logs"
 
         cls._log_dir = log_dir
-        cls._log_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(cls._log_dir)
 
         # Configure root logger
         root_logger = logging.getLogger()
@@ -51,13 +62,10 @@ class LoggerSetup:
 
         # Create formatters
         detailed_formatter = logging.Formatter(
-            fmt="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
+            fmt="%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
         )
 
-        simple_formatter = logging.Formatter(
-            fmt="%(levelname)s - %(name)s - %(message)s"
-        )
+        simple_formatter = logging.Formatter(fmt="%(levelname)s - %(name)s - %(message)s")
 
         # Console handler
         if console_output:
@@ -68,20 +76,18 @@ class LoggerSetup:
             # keep a record in the file logs (e.g. errors.log) without echoing
             # it to stdout — entry points that own their stdout/stderr
             # contract (linkedin-run) report failures on stderr themselves.
-            console_handler.addFilter(
-                lambda record: getattr(record, "console", True)
-            )
+            console_handler.addFilter(lambda record: getattr(record, "console", True))
             root_logger.addHandler(console_handler)
 
         # File handlers
         if file_output:
             # Main log file (rotating)
             main_log_file = cls._log_dir / "linkedin_cli.log"
-            main_file_handler = RotatingFileHandler(
+            main_file_handler = PrivateRotatingFileHandler(
                 main_log_file,
                 maxBytes=10 * 1024 * 1024,  # 10MB
                 backupCount=5,
-                encoding="utf-8"
+                encoding="utf-8",
             )
             main_file_handler.setLevel(log_level)
             main_file_handler.setFormatter(detailed_formatter)
@@ -89,11 +95,11 @@ class LoggerSetup:
 
             # Error log file (rotating, errors and above only)
             error_log_file = cls._log_dir / "errors.log"
-            error_file_handler = RotatingFileHandler(
+            error_file_handler = PrivateRotatingFileHandler(
                 error_log_file,
                 maxBytes=10 * 1024 * 1024,  # 10MB
                 backupCount=5,
-                encoding="utf-8"
+                encoding="utf-8",
             )
             error_file_handler.setLevel(logging.ERROR)
             error_file_handler.setFormatter(detailed_formatter)

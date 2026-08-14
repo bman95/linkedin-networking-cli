@@ -79,9 +79,7 @@ class WorkerGuardMixin:
             return
         callback(*args)
 
-    def _apply_if_current(
-        self, generation: int, callback: Callable[..., None], *args: Any
-    ) -> None:
+    def _apply_if_current(self, generation: int, callback: Callable[..., None], *args: Any) -> None:
         if generation != self._load_generation:
             return
         callback(*args)

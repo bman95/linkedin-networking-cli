@@ -56,9 +56,7 @@ class AutomationRunScreen(BaseScreen):
         ("esc", "back"),
     )
 
-    def __init__(
-        self, db_manager: DatabaseManager | None, settings: AppSettings | None
-    ) -> None:
+    def __init__(self, db_manager: DatabaseManager | None, settings: AppSettings | None) -> None:
         super().__init__()
         self._db_manager = db_manager
         self._settings = settings
@@ -130,9 +128,7 @@ class AutomationRunScreen(BaseScreen):
         """
         # action_start gates the run on both being present.
         assert self._db_manager is not None and self._settings is not None
-        return await run_with_linkedin(
-            self._db_manager, self._settings, self.panel, self.automate
-        )
+        return await run_with_linkedin(self._db_manager, self._settings, self.panel, self.automate)
 
     async def automate(self, automation) -> dict:
         """The flow-specific automation, given a logged-in automation. Override."""

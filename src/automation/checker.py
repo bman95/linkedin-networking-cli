@@ -2,6 +2,7 @@
 Connection status monitoring and smart checking for LinkedIn automation.
 """
 
+import json
 import random
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -12,6 +13,7 @@ from exceptions import (
     NotAuthenticatedException,
     UnexpectedLandingException,
 )
+from utils.linkedin_identity import canonicalize_profile_url
 from utils.logging import get_logger
 
 from .interactions import detect_captcha
@@ -64,10 +66,9 @@ async def smart_connection_checker(
 
     # Get pending contacts for this campaign. "possibly_sent" (issue #31) is an
     # assumed-sent invite awaiting acceptance, so sweep it alongside "sent".
-    pending_contacts = (
-        automation.db_manager.get_contacts_by_status(campaign_id, "sent")
-        + automation.db_manager.get_contacts_by_status(campaign_id, "possibly_sent")
-    )
+    pending_contacts = automation.db_manager.get_contacts_by_status(
+        campaign_id, "sent"
+    ) + automation.db_manager.get_contacts_by_status(campaign_id, "possibly_sent")
 
     if not pending_contacts:
         if progress_callback:
@@ -102,12 +103,12 @@ async def smart_connection_checker(
         # the page reads as "no connections found" and the scroll loop below
         # would hammer keypresses against a checkpoint.
         if await detect_captcha(automation.page):
-            raise CaptchaDetectedException(
-                "CAPTCHA detected on the connections page"
-            )
+            raise CaptchaDetectedException("CAPTCHA detected on the connections page")
 
         # Focus on "Recently added" section
-        recent_added = await automation.page.query_selector('[data-view-name="connections-profile"]')
+        recent_added = await automation.page.query_selector(
+            '[data-view-name="connections-profile"]'
+        )
         if recent_added:
             await recent_added.focus()
             logger.info("Focused on 'Recently added' connections")
@@ -211,9 +212,7 @@ async def _check_connections_page(
             if not stats.get("stopped"):
                 stats["stopped"] = True
                 if progress_callback:
-                    progress_callback(
-                        "Stop requested — ending the check at a safe point"
-                    )
+                    progress_callback("Stop requested — ending the check at a safe point")
             return True
         return False
 
@@ -222,8 +221,7 @@ async def _check_connections_page(
     # guaranteed trailing slash, and an unnormalized key would silently never
     # match — missing the acceptance sweep's entire payload (issue #59).
     pending_lookup = {
-        _clean_profile_url(contact.profile_url): contact
-        for contact in pending_contacts
+        _clean_profile_url(contact.profile_url): contact for contact in pending_contacts
     }
 
     # Every profile URL processed so far. A scroll round that surfaces no NEW
@@ -276,8 +274,7 @@ async def _check_connections_page(
             )
             if progress_callback:
                 progress_callback(
-                    "Reached maximum scroll rounds — stopping; the check may "
-                    "be incomplete"
+                    "Reached maximum scroll rounds — stopping; the check may be incomplete"
                 )
             stats["truncated"] = True
             break
@@ -287,9 +284,7 @@ async def _check_connections_page(
         # scroll rounds so the keypress-mashing loop below never hammers a
         # checkpoint that appeared after the initial navigation.
         if await detect_captcha(automation.page):
-            raise CaptchaDetectedException(
-                "CAPTCHA detected while checking connections"
-            )
+            raise CaptchaDetectedException("CAPTCHA detected while checking connections")
 
         # Scroll down to load more connections. A full scroll phase takes tens
         # of seconds, and it is pure loading — no DB writes — so the stop flag
@@ -315,7 +310,9 @@ async def _check_connections_page(
             break
 
         # Get connection elements
-        connections = await automation.page.query_selector_all('[data-view-name="connections-list"]')
+        connections = await automation.page.query_selector_all(
+            '[data-view-name="connections-list"]'
+        )
 
         if not connections:
             if progress_callback:
@@ -356,10 +353,13 @@ async def _check_connections_page(
                         progress_callback(f"Checking: {contact.name}")
 
                     # This person was pending and is now in connections - they accepted!
-                    await _update_accepted_connection(automation, contact, progress_callback)
-                    stats["newly_accepted"] += 1
-                    stats["updated"] += 1
-                    updated_campaign_ids.add(contact.campaign_id)
+                    updated = await _update_accepted_connection(
+                        automation, contact, progress_callback
+                    )
+                    if updated:
+                        stats["newly_accepted"] += 1
+                        stats["updated"] += 1
+                        updated_campaign_ids.add(contact.campaign_id)
 
                 # Check if we've reached our limit
                 if limit_url and profile_url == limit_url:
@@ -392,8 +392,7 @@ async def _check_connections_page(
                 break
             if progress_callback:
                 progress_callback(
-                    "No new connections this round — giving the page a "
-                    "moment to catch up..."
+                    "No new connections this round — giving the page a moment to catch up..."
                 )
         else:
             consecutive_empty_rounds = 0
@@ -437,7 +436,7 @@ async def _update_accepted_connection(
     automation,
     contact,
     progress_callback: Callable | None = None,
-) -> None:
+) -> bool:
     """Update contact in database as accepted and collect additional info.
 
     Opens a NEW tab for the contact's profile and drives it through the same
@@ -457,9 +456,11 @@ async def _update_accepted_connection(
     """
 
     # The tab is closed in the finally so a failure in goto/get_contact_info
-    # can't leak it.
-    new_page = await automation.context.new_page()
+    # can't leak it. Creating the tab is inside the result guard too: every
+    # ordinary enrichment failure has the same explicit False contract.
+    new_page = None
     try:
+        new_page = await automation.context.new_page()
         try:
             new_page = await navigate_guarded(
                 new_page,
@@ -478,8 +479,7 @@ async def _update_accepted_connection(
             # all, and the session would stay marked authenticated (issue #58).
             if await detect_captcha(new_page):
                 raise CaptchaDetectedException(
-                    f"CAPTCHA detected while enriching accepted connection "
-                    f"{contact.name!r}"
+                    f"CAPTCHA detected while enriching accepted connection {contact.name!r}"
                 )
 
             # Get updated contact info
@@ -491,23 +491,40 @@ async def _update_accepted_connection(
                 "connection_accepted_at": datetime.now(UTC),
             }
 
-            # Add contact info if available
+            # Contact stores enrichment in one JSON column. Merge rather than
+            # replace so checker runs cannot discard previously collected fields.
+            existing_info = {}
+            get_existing_info = getattr(contact, "get_contact_info", None)
+            if callable(get_existing_info):
+                existing_info = get_existing_info()
+            else:
+                try:
+                    existing_info = json.loads(getattr(contact, "contact_info", "{}"))
+                except (json.JSONDecodeError, TypeError):
+                    existing_info = {}
+
             if contact_info.get("email"):
-                update_data["email"] = contact_info["email"]
+                existing_info["email"] = contact_info["email"]
             if contact_info.get("phone"):
-                update_data["phone"] = contact_info["phone"]
+                existing_info["phone"] = contact_info["phone"]
+            if existing_info:
+                update_data["contact_info"] = json.dumps(existing_info)
             if contact_info.get("address"):
                 update_data["notes"] = f"Address: {contact_info['address']}"
 
             # Update in database
-            automation.db_manager.update_contact(contact.id, update_data)
+            updated = automation.db_manager.update_contact(contact.id, update_data)
+            if updated is None:
+                raise LookupError(f"Contact {contact.id} no longer exists")
         finally:
-            await new_page.close()
+            if new_page is not None:
+                await new_page.close()
 
         if progress_callback:
             progress_callback(f"✅ Updated {contact.name} as accepted connection")
 
         logger.info(f"Updated contact {contact.name} as accepted connection")
+        return True
 
     except (CaptchaDetectedException, NotAuthenticatedException):
         raise
@@ -515,6 +532,7 @@ async def _update_accepted_connection(
         logger.error(f"Error updating accepted connection {contact.name}: {e}")
         if progress_callback:
             progress_callback(f"❌ Failed to update {contact.name}: {str(e)}")
+        return False
 
 
 def _get_connection_limit(db_manager, campaign_id: int):
@@ -522,7 +540,7 @@ def _get_connection_limit(db_manager, campaign_id: int):
     try:
         # Get the most recent accepted connection for this campaign
         with db_manager.get_session() as session:
-            from sqlmodel import select
+            from sqlmodel import col, select
 
             from database.models import Contact
 
@@ -530,7 +548,7 @@ def _get_connection_limit(db_manager, campaign_id: int):
                 select(Contact)
                 .where(Contact.campaign_id == campaign_id)
                 .where(Contact.status == "accepted")
-                .order_by(Contact.connection_accepted_at.desc())
+                .order_by(col(Contact.connection_accepted_at).desc())
             ).first()
 
             return recent_accepted
@@ -541,21 +559,4 @@ def _get_connection_limit(db_manager, campaign_id: int):
 
 def _clean_profile_url(url: str) -> str:
     """Clean and normalize LinkedIn profile URL for comparison."""
-    if not url:
-        return ""
-
-    # Remove query parameters and fragments
-    if "?" in url:
-        url = url.split("?")[0]
-    if "#" in url:
-        url = url.split("#")[0]
-
-    # Ensure it ends with /
-    if not url.endswith("/"):
-        url += "/"
-
-    # Convert to standard format
-    if url.startswith("/in/"):
-        url = "https://www.linkedin.com" + url
-
-    return url
+    return canonicalize_profile_url(url)

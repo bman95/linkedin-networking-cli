@@ -55,9 +55,7 @@ def seeded_db_manager(db_manager: DatabaseManager) -> DatabaseManager:
     c1 = db_manager.create_campaign(
         {"name": "Tech Professionals", "daily_limit": 20, "active": True}
     )
-    db_manager.create_campaign(
-        {"name": "Marketing Leads", "daily_limit": 15, "active": False}
-    )
+    db_manager.create_campaign({"name": "Marketing Leads", "daily_limit": 15, "active": False})
     # Five contacts on campaign 1: 4 accepted, 1 sent (pending) -> 5 sent total,
     # acceptance rate 4/5 = 80.0%.
     for i in range(4):
@@ -387,7 +385,8 @@ async def test_dashboard_error_state(db_manager: DatabaseManager):
 
 @pytest.mark.unit
 async def test_dashboard_recent_stats_error_is_surfaced_in_place(
-    seeded_db_manager: DatabaseManager, monkeypatch,
+    seeded_db_manager: DatabaseManager,
+    monkeypatch,
 ):
     """The recent-table stats read (issue #66) fails inside the load guard.
 
@@ -401,9 +400,7 @@ async def test_dashboard_recent_stats_error_is_surfaced_in_place(
     def _boom():
         raise RuntimeError("simulated locked database")
 
-    monkeypatch.setattr(
-        seeded_db_manager, "get_all_campaign_contact_stats", _boom
-    )
+    monkeypatch.setattr(seeded_db_manager, "get_all_campaign_contact_stats", _boom)
     app = LinkedInTUI(db_manager=seeded_db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -504,9 +501,7 @@ def test_mask_email_algorithm():
 
 
 @pytest.mark.unit
-async def test_settings_masks_email_and_hides_password(
-    db_manager: DatabaseManager, monkeypatch
-):
+async def test_settings_masks_email_and_hides_password(db_manager: DatabaseManager, monkeypatch):
     """The settings screen masks the email and never prints the password value."""
     monkeypatch.setenv("LINKEDIN_EMAIL", "johndoe@example.com")
     monkeypatch.setenv("LINKEDIN_PASSWORD", "sup3r-secret-value")
@@ -573,9 +568,7 @@ async def test_settings_rate_limiting_fields_show_effective_values(
 
 
 @pytest.mark.unit
-async def test_settings_save_persists_overrides(
-    db_manager: DatabaseManager, tmp_path, monkeypatch
-):
+async def test_settings_save_persists_overrides(db_manager: DatabaseManager, tmp_path, monkeypatch):
     """Editing a rate limit and activating Save persists it to config.json,
     and the saved value wins over env on the next read (the whole point of
     in-app settings: not only changeable via .env)."""
@@ -598,18 +591,14 @@ async def test_settings_save_persists_overrides(
         await wait_for_status(pilot, screen, "#settings-status", "Saved")
 
     # tmp_path is the patched home (autouse isolate_app_home fixture).
-    config = json.loads(
-        (tmp_path / ".linkedin-networking-cli" / "config.json").read_text()
-    )
+    config = json.loads((tmp_path / ".linkedin-networking-cli" / "config.json").read_text())
     assert config["daily_connection_limit"] == 7
     # The override beats the env value on a fresh read.
     assert AppSettings().get_automation_settings()["daily_connection_limit"] == 7
 
 
 @pytest.mark.unit
-async def test_settings_save_rejects_invalid_values(
-    db_manager: DatabaseManager, tmp_path
-):
+async def test_settings_save_rejects_invalid_values(db_manager: DatabaseManager, tmp_path):
     """An invalid field blocks the save with an error and writes nothing."""
     from textual.widgets import Button, Input
 
@@ -647,9 +636,7 @@ async def test_settings_ai_assist_local_mode(db_manager: DatabaseManager, monkey
 
 
 @pytest.mark.unit
-async def test_settings_ai_assist_hosted_mode_masks_key(
-    db_manager: DatabaseManager, monkeypatch
-):
+async def test_settings_ai_assist_hosted_mode_masks_key(db_manager: DatabaseManager, monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "sk-super-secret")
     monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
     app = LinkedInTUI(db_manager=db_manager)
@@ -684,9 +671,7 @@ async def test_settings_error_state(db_manager: DatabaseManager, monkeypatch):
 
 
 @pytest.mark.unit
-async def test_settings_path_with_markup_does_not_crash(
-    db_manager: DatabaseManager, monkeypatch
-):
+async def test_settings_path_with_markup_does_not_crash(db_manager: DatabaseManager, monkeypatch):
     """Env-derived values with Rich markup must render literally, not crash.
 
     The browser executable / user-agent come from env and flow into the Settings

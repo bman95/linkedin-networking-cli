@@ -96,9 +96,7 @@ def clean_keywords(
     # "san francisco", …, "san francisco bay area" — so a partial-substring
     # echo ("San Francisco") is dropped, not just single words, whole
     # comma-separated segments, or the verbatim phrase.
-    location_words = [
-        token for token in re.split(r"\W+", (location_text or "").lower()) if token
-    ]
+    location_words = [token for token in re.split(r"\W+", (location_text or "").lower()) if token]
     location_terms = {
         " ".join(location_words[i:j])
         for i in range(len(location_words))

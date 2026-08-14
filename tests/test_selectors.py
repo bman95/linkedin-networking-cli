@@ -168,9 +168,7 @@ class TestFailLoud:
     async def test_required_missing_raises_and_captures_bundle(self):
         s = Selector("limit_modal", ["[data-test-x]", "div.legacy"])
         page = _page({})
-        with patch(
-            "automation.selectors.capture_error_context", new=AsyncMock()
-        ) as mock_capture:
+        with patch("automation.selectors.capture_error_context", new=AsyncMock()) as mock_capture:
             with pytest.raises(SelectorNotFoundException) as excinfo:
                 await s.locate(page, required=True, context={"campaign": "C"})
 
@@ -211,9 +209,7 @@ class TestFailLoud:
         # capture+raise behavior is identical to a required locate.
         s = Selector("search_results_ready", ["a", "b"])
         page = _page({})
-        with patch(
-            "automation.selectors.capture_error_context", new=AsyncMock()
-        ) as mock_capture:
+        with patch("automation.selectors.capture_error_context", new=AsyncMock()) as mock_capture:
             with pytest.raises(SelectorNotFoundException) as excinfo:
                 await s.fail_loud(page, context={"campaign": "C"}, timeout=15000)
         assert excinfo.value.timeout == 15000
@@ -263,9 +259,7 @@ class TestRegistryShape:
         # Benign dismissible interstitial (issue #17): the accept control leads,
         # OneTrust + EN/ES aria-label variants follow as co-equal primaries.
         assert selectors.COOKIE_BANNER_DISMISS.anchor == "button[action-type='ACCEPT']"
-        assert "#onetrust-accept-btn-handler" in (
-            selectors.COOKIE_BANNER_DISMISS.candidates
-        )
+        assert "#onetrust-accept-btn-handler" in (selectors.COOKIE_BANNER_DISMISS.candidates)
         assert selectors.COOKIE_BANNER_DISMISS.primary_count == 2
 
     def test_email_required_dismiss_present(self):
@@ -285,9 +279,7 @@ class TestRegistryShape:
 
     def test_result_cards_anchor_first(self):
         # Candidate #0 is the stable data-* anchor for legacy structured cards.
-        assert selectors.SEARCH_RESULT_CARDS.candidates[0] == (
-            "[data-chameleon-result-urn]"
-        )
+        assert selectors.SEARCH_RESULT_CARDS.candidates[0] == ("[data-chameleon-result-urn]")
 
     def test_search_result_card_leads_with_sdui_list_item(self):
         # The per-card enumeration root (issue #25) leads with the SDUI result-list
@@ -305,24 +297,24 @@ class TestRegistryShape:
         # (a locale difference, not drift) so an empty page in either language
         # is recognized without a spurious drift warning.
         assert selectors.SEARCH_NO_RESULTS.anchor == "[data-test-search-no-results]"
+        assert any("No results found" in c for c in selectors.SEARCH_NO_RESULTS.candidates)
         assert any(
-            "No results found" in c for c in selectors.SEARCH_NO_RESULTS.candidates
-        )
-        assert any(
-            "No se han encontrado resultados" in c
-            for c in selectors.SEARCH_NO_RESULTS.candidates
+            "No se han encontrado resultados" in c for c in selectors.SEARCH_NO_RESULTS.candidates
         )
         assert selectors.SEARCH_NO_RESULTS.primary_count == 3
 
-    def test_pagination_has_en_es_and_text_fallback(self):
+    def test_pagination_anchor_is_data_testid_with_text_fallback(self):
         cands = selectors.PAGINATION_NEXT.candidates
-        assert "button[aria-label='Next']" in cands
-        assert "button[aria-label='Siguiente']" in cands
-        # Text fallback for the SDUI layout.
+        # The "Next" control dropped its aria-label in a 2026 SDUI release; the
+        # stable, locale-independent data-testid anchor now leads.
+        assert selectors.PAGINATION_NEXT.anchor == (
+            "button[data-testid='pagination-controls-next-button-visible']"
+        )
+        # ES/EN visible-text candidates remain as locale fallbacks.
+        assert any("has-text('Siguiente')" in c for c in cands)
         assert any("has-text('Next')" in c for c in cands)
-        # EN/ES aria-labels are co-equal primaries so a Spanish-locale run
-        # (Siguiente) does not spuriously log a drift warning every page.
-        assert selectors.PAGINATION_NEXT.primary_count == 2
+        # The dead aria-label primaries are gone.
+        assert not any("aria-label" in c for c in cands)
 
     def test_invitation_modal_buttons_es_en(self):
         assert selectors.INVITE_SEND_NO_NOTE.candidates == [
@@ -339,12 +331,8 @@ class TestRegistryShape:
         # is the correct search root for _is_true_limit / close-button queries;
         # the data-test id (which LinkedIn may attach to an inner node) is a
         # co-equal primary, not preferred over the wrapper.
-        assert selectors.LIMIT_MODAL.candidates[0] == (
-            "div.artdeco-modal.ip-fuse-limit-alert"
-        )
-        assert "[data-test-modal-id='ip-fuse-limit-alert']" in (
-            selectors.LIMIT_MODAL.candidates
-        )
+        assert selectors.LIMIT_MODAL.candidates[0] == ("div.artdeco-modal.ip-fuse-limit-alert")
+        assert "[data-test-modal-id='ip-fuse-limit-alert']" in (selectors.LIMIT_MODAL.candidates)
         assert selectors.LIMIT_MODAL.primary_count == 2
 
     def test_limit_true_marker_locked_icon_first(self):

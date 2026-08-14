@@ -88,11 +88,7 @@ def resolve_artifacts_dir() -> Path:
     (issue #65).
     """
     override = os.getenv("LINKEDIN_CLI_ARTIFACTS_DIR")
-    return (
-        Path(override)
-        if override
-        else Path.home() / ".linkedin-networking-cli" / "artifacts"
-    )
+    return Path(override) if override else Path.home() / ".linkedin-networking-cli" / "artifacts"
 
 
 def _artifacts_dir() -> Path:
@@ -134,9 +130,7 @@ def _prune_bundles(base_dir: Path, *, protect_stem: str) -> None:
             except Exception:
                 return 0.0
 
-        ordered = sorted(
-            bundles.items(), key=lambda kv: newest_mtime(kv[1]), reverse=True
-        )
+        ordered = sorted(bundles.items(), key=lambda kv: newest_mtime(kv[1]), reverse=True)
         for stem, files in ordered[_MAX_BUNDLES:]:
             if stem == protect_stem:
                 continue
@@ -195,9 +189,7 @@ def _safe_repr(value: Any) -> str:
 async def _capture_screenshot(page, path: Path) -> bool:
     """Write a viewport screenshot. Returns True on success, never raises."""
     try:
-        await page.screenshot(
-            path=str(path), full_page=False, timeout=_SCREENSHOT_TIMEOUT_MS
-        )
+        await page.screenshot(path=str(path), full_page=False, timeout=_SCREENSHOT_TIMEOUT_MS)
         _restrict_permissions(path, 0o600)
         return True
     except Exception as exc:
@@ -326,8 +318,9 @@ async def _capture_bundle(
     try:
         logger.log(severity, "DIAGNOSTICS %s | %s", prefix, " ".join(parts), extra=extra)
     except Exception as log_exc:  # pragma: no cover - defensive backstop
-        logger.log(severity, "DIAGNOSTICS %s | step=%s (log assembly failed: %s)",
-                   prefix, name, log_exc)
+        logger.log(
+            severity, "DIAGNOSTICS %s | step=%s (log assembly failed: %s)", prefix, name, log_exc
+        )
 
     return artifacts
 
@@ -346,13 +339,9 @@ async def capture_error_context(
     caller's error path is unchanged.
     """
     try:
-        return await _capture_bundle(
-            page, "error", name, logging.ERROR, exc=exc, context=context
-        )
+        return await _capture_bundle(page, "error", name, logging.ERROR, exc=exc, context=context)
     except Exception as capture_exc:  # pragma: no cover - defensive backstop
-        logger.error(
-            "capture_error_context failed for %s: %s", name, capture_exc
-        )
+        logger.error("capture_error_context failed for %s: %s", name, capture_exc)
         return {"screenshot": None, "dom": None, "screenshot_ok": False, "dom_ok": False}
 
 
@@ -381,13 +370,9 @@ async def capture_anomaly_context(
         return None
 
     try:
-        result = await _capture_bundle(
-            page, "anomaly", name, logging.WARNING, context=context
-        )
+        result = await _capture_bundle(page, "anomaly", name, logging.WARNING, context=context)
     except Exception as capture_exc:  # pragma: no cover - defensive backstop
-        logger.warning(
-            "capture_anomaly_context failed for %s: %s", name, capture_exc
-        )
+        logger.warning("capture_anomaly_context failed for %s: %s", name, capture_exc)
         return {"screenshot": None, "dom": None, "screenshot_ok": False, "dom_ok": False}
 
     # Only consume a rate-limit slot when evidence actually landed; no-op

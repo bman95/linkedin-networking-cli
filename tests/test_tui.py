@@ -125,8 +125,7 @@ async def test_navigate_to_campaigns_screen_renders_db_data(
 
         # Row content reflects the seeded campaigns (real DB-backed data).
         rendered = "\n".join(
-            " ".join(str(cell) for cell in table.get_row_at(i))
-            for i in range(table.row_count)
+            " ".join(str(cell) for cell in table.get_row_at(i)) for i in range(table.row_count)
         )
         assert "Tech Professionals" in rendered
         assert "Marketing Leads" in rendered
@@ -361,9 +360,7 @@ async def test_stale_load_result_is_dropped(seeded_db_manager: DatabaseManager):
         # The current generation applies normally.
         screen._apply_if_current(current, screen._populate, [], {}, "Database unavailable.")
         assert table.row_count == 0
-        assert "Database unavailable" in str(
-            screen.query_one("#campaigns-status", Static).render()
-        )
+        assert "Database unavailable" in str(screen.query_one("#campaigns-status", Static).render())
 
 
 @pytest.mark.unit
@@ -410,7 +407,5 @@ def test_importing_package_does_not_eagerly_load_app():
         text=True,
         env=env,
     )
-    assert result.returncode == 0, (
-        f"probe failed:\nstdout={result.stdout}\nstderr={result.stderr}"
-    )
+    assert result.returncode == 0, f"probe failed:\nstdout={result.stdout}\nstderr={result.stderr}"
     assert "OK" in result.stdout

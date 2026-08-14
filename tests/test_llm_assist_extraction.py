@@ -45,8 +45,14 @@ def _payload(**overrides) -> str:
 class TestExtractCampaignFieldsHappyPath:
     def test_happy_path_no_flags(self):
         client = _FakeClient(
-            [_payload(name="SF Engineers", location_text="San Francisco Bay Area",
-                      daily_limit=15, message_template="Hi {name}!")]
+            [
+                _payload(
+                    name="SF Engineers",
+                    location_text="San Francisco Bay Area",
+                    daily_limit=15,
+                    message_template="Hi {name}!",
+                )
+            ]
         )
         result = extract_campaign_fields("Software engineers in SF", client)
 
@@ -96,9 +102,7 @@ class TestExtractCampaignFieldsFlagging:
         assert "message_template" in result.flagged_fields
 
     def test_foreign_placeholder_in_template_is_flagged(self):
-        client = _FakeClient(
-            [_payload(message_template="Hi {name}, saw your work at {company}!")]
-        )
+        client = _FakeClient([_payload(message_template="Hi {name}, saw your work at {company}!")])
         result = extract_campaign_fields("desc", client)
         # {company} is never substituted at send time — flag for review, but
         # don't rewrite: only the user knows what they meant.
@@ -163,17 +167,13 @@ class TestExtractCampaignFieldsRepair:
             extract_campaign_fields("desc", client)
 
     def test_schema_violation_triggers_repair(self):
-        client = _FakeClient(
-            [json.dumps({"daily_limit": "not a number"}), _payload(name="Fixed")]
-        )
+        client = _FakeClient([json.dumps({"daily_limit": "not a number"}), _payload(name="Fixed")])
         result = extract_campaign_fields("desc", client)
         assert result.data.name == "Fixed"
         assert result.repaired is True
 
     def test_unknown_extra_field_triggers_repair(self):
-        client = _FakeClient(
-            [json.dumps({"unexpected": "surprise"}), _payload(name="Fixed")]
-        )
+        client = _FakeClient([json.dumps({"unexpected": "surprise"}), _payload(name="Fixed")])
         result = extract_campaign_fields("desc", client)
         assert result.data.name == "Fixed"
 
@@ -241,9 +241,7 @@ class TestExtractCampaignFieldsTruncation:
         client = _FakeClient([_payload()])
         description = "x" * 5000
         messages = []
-        extract_campaign_fields(
-            description, client, max_input_chars=100, progress=messages.append
-        )
+        extract_campaign_fields(description, client, max_input_chars=100, progress=messages.append)
         sent_content = client.calls[0][-1]["content"]
         assert len(sent_content) == 100
         assert any("first 100 characters" in m for m in messages)

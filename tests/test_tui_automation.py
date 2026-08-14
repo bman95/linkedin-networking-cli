@@ -44,8 +44,7 @@ class _DummySettings:
 
 
 def make_campaign(db, name="Campaign", active=True, **extra):
-    data = {"name": name, "daily_limit": 20, "active": active,
-            "message_template": "Hi {name}!"}
+    data = {"name": name, "daily_limit": 20, "active": active, "message_template": "Hi {name}!"}
     data.update(extra)
     return db.create_campaign(data)
 
@@ -97,11 +96,17 @@ def test_map_connect_results_stopped_reason_to_safety_stop():
     """A protective stop is a safety_stop — even (especially) when nothing was
     scanned yet — and its rendering names the CAPTCHA, never 'no profiles'."""
     for scanned in (3, 0):
-        result = map_connect_results({
-            "sent": 1 if scanned else 0, "possibly_sent": 0, "failed": 0,
-            "existing": 0, "total_processed": scanned, "scanned": scanned,
-            "stopped_reason": "captcha",
-        })
+        result = map_connect_results(
+            {
+                "sent": 1 if scanned else 0,
+                "possibly_sent": 0,
+                "failed": 0,
+                "existing": 0,
+                "total_processed": scanned,
+                "scanned": scanned,
+                "stopped_reason": "captcha",
+            }
+        )
         assert result["status"] == "safety_stop"
         text = render_connect_result(result)
         assert "CAPTCHA" in text
@@ -112,10 +117,17 @@ def test_map_connect_results_stopped_reason_to_safety_stop():
 def test_map_connect_results_cancelled_to_partial_completion():
     """A 'cancelled' stopped_reason maps to the cancelled status and renders as
     a partial completion — never the CAPTCHA safety-stop copy."""
-    result = map_connect_results({
-        "sent": 2, "possibly_sent": 0, "failed": 0, "existing": 1,
-        "total_processed": 3, "scanned": 5, "stopped_reason": "cancelled",
-    })
+    result = map_connect_results(
+        {
+            "sent": 2,
+            "possibly_sent": 0,
+            "failed": 0,
+            "existing": 1,
+            "total_processed": 3,
+            "scanned": 5,
+            "stopped_reason": "cancelled",
+        }
+    )
     assert result["status"] == "cancelled"
     text = render_connect_result(result)
     assert "stopped at your request" in text
@@ -130,6 +142,17 @@ def test_map_connect_results_empty_scan_and_success():
     ok = map_connect_results({"scanned": 4, "sent": 1})
     assert ok["status"] == "success"
     assert "Run complete." in render_connect_result(ok)
+
+
+@pytest.mark.unit
+def test_map_connect_results_distinguishes_failed_and_partial_runs():
+    failed = map_connect_results({"scanned": 4, "sent": 0, "failed": 4})
+    partial = map_connect_results({"scanned": 4, "sent": 1, "failed": 3})
+
+    assert failed["status"] == "failed"
+    assert partial["status"] == "partial_success"
+    assert "failed" in render_connect_result(failed).lower()
+    assert "failures" in render_connect_result(partial).lower()
 
 
 @pytest.mark.unit
@@ -644,11 +667,18 @@ class _FakeRunDetail(CampaignDetailScreen):
     def __init__(self, *args, run_result=None, check_result=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._run_result = run_result or {
-            "status": "success", "scanned": 5, "sent": 2, "possibly_sent": 0,
-            "existing": 1, "failed": 0, "total_processed": 3,
+            "status": "success",
+            "scanned": 5,
+            "sent": 2,
+            "possibly_sent": 0,
+            "existing": 1,
+            "failed": 0,
+            "total_processed": 3,
         }
         self._check_result = check_result or {
-            "status": "success", "checked": 4, "newly_accepted": 2,
+            "status": "success",
+            "checked": 4,
+            "newly_accepted": 2,
         }
 
     async def run_now_body(self) -> dict:
@@ -661,9 +691,7 @@ class _FakeRunDetail(CampaignDetailScreen):
 
 
 async def _push_detail(pilot, app, campaign_id, screen_cls=_FakeRunDetail, **kwargs):
-    screen = screen_cls(
-        app.db_manager, campaign_id, settings=_DummySettings(), **kwargs
-    )
+    screen = screen_cls(app.db_manager, campaign_id, settings=_DummySettings(), **kwargs)
     app.push_screen(screen)
     await wait_text(pilot, "#detail-status", "select an action")
     return screen
@@ -722,10 +750,16 @@ async def test_detail_run_cancelled_summary_is_neutral_status(
     async with app.run_test() as pilot:
         await pilot.pause()
         screen = await _push_detail(
-            pilot, app, campaign.id,
+            pilot,
+            app,
+            campaign.id,
             run_result={
-                "status": "cancelled", "scanned": 3, "sent": 1,
-                "possibly_sent": 0, "existing": 0, "failed": 0,
+                "status": "cancelled",
+                "scanned": 3,
+                "sent": 1,
+                "possibly_sent": 0,
+                "existing": 0,
+                "failed": 0,
                 "total_processed": 2,
             },
         )
@@ -742,12 +776,14 @@ async def test_detail_check_acceptances_from_detail(db_manager: DatabaseManager)
     check_body seam — gated on pending invites, summary on the same surface.
     Driven arrows + Enter throughout: arm, esc-cancel, then re-arm and start."""
     campaign = make_campaign(db_manager, name="Detail Check")
-    db_manager.create_contact({
-        "campaign_id": campaign.id,
-        "name": "Pending Person",
-        "profile_url": "https://www.linkedin.com/in/pending/",
-        "status": "sent",
-    })
+    db_manager.create_contact(
+        {
+            "campaign_id": campaign.id,
+            "name": "Pending Person",
+            "profile_url": "https://www.linkedin.com/in/pending/",
+            "status": "sent",
+        }
+    )
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -830,8 +866,12 @@ class _StoppableRunDetail(CampaignDetailScreen):
         for i in range(40):
             if self.panel.stop_event is not None and self.panel.stop_event.is_set():
                 return {
-                    "status": "cancelled", "scanned": done, "sent": 0,
-                    "possibly_sent": 0, "existing": 0, "failed": 0,
+                    "status": "cancelled",
+                    "scanned": done,
+                    "sent": 0,
+                    "possibly_sent": 0,
+                    "existing": 0,
+                    "failed": 0,
                     "total_processed": done,
                 }
             self.panel.progress(f"profile {i + 1}")
@@ -849,9 +889,7 @@ async def test_detail_stop_control_stops_run(db_manager: DatabaseManager):
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
-        screen = await _push_detail(
-            pilot, app, campaign.id, screen_cls=_StoppableRunDetail
-        )
+        screen = await _push_detail(pilot, app, campaign.id, screen_cls=_StoppableRunDetail)
         await activate_action(pilot, screen, 0)  # Run now: arms the confirm
         await wait_text(pilot, "#run-status", "Enter to confirm")
         await pilot.press("enter")
@@ -971,9 +1009,7 @@ async def test_detail_mutations_blocked_while_run_active(
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
-        screen = await _push_detail(
-            pilot, app, campaign.id, screen_cls=_StoppableRunDetail
-        )
+        screen = await _push_detail(pilot, app, campaign.id, screen_cls=_StoppableRunDetail)
         await activate_action(pilot, screen, 0)  # Run now: arms the confirm
         await wait_text(pilot, "#run-status", "Enter to confirm")
         await pilot.press("enter")
@@ -1117,23 +1153,24 @@ async def test_detail_connect_automate_maps_and_uses_search_limit(
     seen = {}
 
     class _Fake:
-        async def search_and_connect(
-            self, c, limit, progress_callback=None, stop_event=None
-        ):
+        async def search_and_connect(self, c, limit, progress_callback=None, stop_event=None):
             seen["campaign_id"] = c.id
             seen["limit"] = limit
             seen["progress"] = progress_callback
             return {
-                "sent": 2, "possibly_sent": 0, "failed": 0, "existing": 1,
-                "total_processed": 3, "scanned": 5, "stopped_reason": None,
+                "sent": 2,
+                "possibly_sent": 0,
+                "failed": 0,
+                "existing": 1,
+                "total_processed": 3,
+                "scanned": 5,
+                "stopped_reason": None,
             }
 
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
-        screen = CampaignDetailScreen(
-            db_manager, campaign.id, settings=_Settings()
-        )
+        screen = CampaignDetailScreen(db_manager, campaign.id, settings=_Settings())
         app.push_screen(screen)
         await wait_text(pilot, "#detail-status", "select an action")
         screen._automation_settings = screen._resolve_settings()

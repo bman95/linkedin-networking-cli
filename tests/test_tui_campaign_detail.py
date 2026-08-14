@@ -114,9 +114,7 @@ async def test_detail_performance_derives_from_contacts_not_stale_counters(
     screen rendered the stale stored numbers, contradicting the Campaigns list
     and Dashboard, which already derived live from ``contacts``.
     """
-    c = make_campaign(
-        db_manager, name="Stale Counters", total_sent=12, total_accepted=5
-    )
+    c = make_campaign(db_manager, name="Stale Counters", total_sent=12, total_accepted=5)
     db_manager.create_contact(
         {
             "campaign_id": c.id,
@@ -146,9 +144,7 @@ async def test_detail_performance_derives_from_contacts_not_stale_counters(
         await pilot.pause()
         app.push_screen(CampaignDetailScreen(db_manager, c.id))
         await wait_text(pilot, "#detail-status", "select an action")
-        performance = str(
-            app.screen.query_one("#detail-body-performance", Static).render()
-        )
+        performance = str(app.screen.query_one("#detail-body-performance", Static).render())
         assert "Sent: 3" in performance
         assert "Accepted: 1" in performance
         assert "Pending: 2" in performance
@@ -300,12 +296,14 @@ async def test_edit_prefills_and_saves(db_manager: DatabaseManager):
 async def test_detail_export_csv(db_manager: DatabaseManager, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))  # export writes under ~/.linkedin-networking-cli
     c = make_campaign(db_manager)
-    db_manager.create_contact({
-        "campaign_id": c.id,
-        "name": "Jane Doe",
-        "profile_url": "https://www.linkedin.com/in/jane",
-        "status": "sent",
-    })
+    db_manager.create_contact(
+        {
+            "campaign_id": c.id,
+            "name": "Jane Doe",
+            "profile_url": "https://www.linkedin.com/in/jane",
+            "status": "sent",
+        }
+    )
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
