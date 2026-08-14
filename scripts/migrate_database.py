@@ -96,7 +96,7 @@ def migrate_campaigns(db_manager: DatabaseManager, dry_run: bool = False):
                 print(f"📋 Campaign: {campaign.name} (ID: {campaign.id})")
 
                 # Check if already migrated (has new fields)
-                if hasattr(campaign, 'geo_urn') and campaign.geo_urn:
+                if hasattr(campaign, "geo_urn") and campaign.geo_urn:
                     print("   ✅ Already has geo_urn - skipping")
                     skipped_count += 1
                     print()
@@ -114,7 +114,9 @@ def migrate_campaigns(db_manager: DatabaseManager, dry_run: bool = False):
                             campaign.location_display = location_display
                         needs_migration = True
                     else:
-                        print(f"   ⚠️  Unknown location: '{campaign.location}' - manual mapping needed")
+                        print(
+                            f"   ⚠️  Unknown location: '{campaign.location}' - manual mapping needed"
+                        )
                         migration_details.append(
                             f"   📍 Location: '{campaign.location}' → (needs manual mapping)"
                         )
@@ -133,7 +135,9 @@ def migrate_campaigns(db_manager: DatabaseManager, dry_run: bool = False):
                             campaign.industry_display = industry_display
                         needs_migration = True
                     else:
-                        print(f"   ⚠️  Unknown industry: '{campaign.industry}' - manual mapping needed")
+                        print(
+                            f"   ⚠️  Unknown industry: '{campaign.industry}' - manual mapping needed"
+                        )
                         migration_details.append(
                             f"   🏢 Industry: '{campaign.industry}' → (needs manual mapping)"
                         )
@@ -141,7 +145,7 @@ def migrate_campaigns(db_manager: DatabaseManager, dry_run: bool = False):
                     migration_details.append("   🏢 Industry: None")
 
                 # Set default network if not set
-                if not hasattr(campaign, 'network') or not campaign.network:
+                if not hasattr(campaign, "network") or not campaign.network:
                     migration_details.append(
                         "   🔗 Network: (not set) → '1st + 2nd degree connections'"
                     )
@@ -196,9 +200,7 @@ def main():
         description="Migrate LinkedIn Networking CLI database to new schema"
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Show what would be migrated without making changes"
+        "--dry-run", action="store_true", help="Show what would be migrated without making changes"
     )
 
     args = parser.parse_args()

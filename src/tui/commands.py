@@ -30,8 +30,7 @@ class NavCommands(Provider):
         """
         app = self.app
         targets: list[tuple[str, str, Callable[[], None]]] = [
-            (item.title, item.description, partial(item.push, app))
-            for item in NAV_ITEMS
+            (item.title, item.description, partial(item.push, app)) for item in NAV_ITEMS
         ]
         targets.append(("Quit", "Exit the application", app.exit))
         return targets

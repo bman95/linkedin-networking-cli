@@ -1,4 +1,4 @@
-""""Describe your campaign in plain language" — the AI Assist panel.
+""" "Describe your campaign in plain language" — the AI Assist panel.
 
 A collapsible panel embedded at the top of :class:`CreateCampaignScreen`
 (only — the Edit screen is untouched). The user types a free-text
@@ -123,9 +123,10 @@ class CampaignAIAssistPanel(WorkerGuardMixin, Vertical):
             )
             yield Input(placeholder="e.g. gemma3:8b", id="ai-assist-model-custom")
             yield Label("Describe who you want to connect with", classes="field-label")
-            yield TextArea(id="ai-assist-input", placeholder=(
-                "e.g. Software engineers in Mexico City, 15 a day, friendly tone"
-            ))
+            yield TextArea(
+                id="ai-assist-input",
+                placeholder=("e.g. Software engineers in Mexico City, 15 a day, friendly tone"),
+            )
             yield Static("", id="ai-assist-counter", classes="field-label")
             with Horizontal(id="ai-assist-controls"):
                 yield Button("Fill from description", id="ai-assist-run", classes="flat-button")
@@ -158,9 +159,7 @@ class CampaignAIAssistPanel(WorkerGuardMixin, Vertical):
     def on_mount(self) -> None:
         self._db_manager = getattr(self.app, "db_manager", None)
         settings = getattr(self.app, "settings", None)
-        self._llm_settings = (
-            settings.get_llm_settings() if settings else dict(DEFAULT_LLM_SETTINGS)
-        )
+        self._llm_settings = settings.get_llm_settings() if settings else dict(DEFAULT_LLM_SETTINGS)
 
         self.query_one("#ai-assist-body").display = False
         self.query_one("#ai-assist-model-custom", Input).display = False
@@ -171,9 +170,7 @@ class CampaignAIAssistPanel(WorkerGuardMixin, Vertical):
         self.query_one("#missing-model-command", Static).display = False
         self.query_one("#ai-assist-privacy-notice").display = False
 
-        cap = self._llm_settings.get(
-            "max_input_chars", DEFAULT_LLM_SETTINGS["max_input_chars"]
-        )
+        cap = self._llm_settings.get("max_input_chars", DEFAULT_LLM_SETTINGS["max_input_chars"])
         self.query_one("#ai-assist-counter", Static).update(f"0 / {cap} characters")
 
         if self._llm_settings.get("mode") == "local":
@@ -303,9 +300,7 @@ class CampaignAIAssistPanel(WorkerGuardMixin, Vertical):
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         if event.text_area.id != "ai-assist-input":
             return
-        cap = self._llm_settings.get(
-            "max_input_chars", DEFAULT_LLM_SETTINGS["max_input_chars"]
-        )
+        cap = self._llm_settings.get("max_input_chars", DEFAULT_LLM_SETTINGS["max_input_chars"])
         self.query_one("#ai-assist-counter", Static).update(
             f"{len(event.text_area.text)} / {cap} characters"
         )

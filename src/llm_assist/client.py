@@ -108,9 +108,7 @@ class LLMClient:
         # present, but not usable. Treat that the same as a missing field
         # rather than letting a bad type reach json.loads() downstream.
         if not isinstance(content, str):
-            raise LLMResponseError(
-                "The endpoint's response was missing the expected fields."
-            )
+            raise LLMResponseError("The endpoint's response was missing the expected fields.")
         return content
 
     # ── model listing (local/Ollama only) ───────────────────────────────
@@ -162,9 +160,7 @@ class LLMClient:
         """
         url = f"{self._config.base_url}/api/pull"
         data = json.dumps({"model": model, "stream": True}).encode("utf-8")
-        request = urllib.request.Request(
-            url, data=data, headers=self._headers(), method="POST"
-        )
+        request = urllib.request.Request(url, data=data, headers=self._headers(), method="POST")
         try:
             with urllib.request.urlopen(request, timeout=self._config.pull_timeout_s) as response:
                 for raw_line in response:
@@ -200,9 +196,7 @@ class LLMClient:
     # ── HTTP plumbing ────────────────────────────────────────────────────
 
     def _get(self, path: str) -> dict[str, Any]:
-        request = urllib.request.Request(
-            f"{self._config.base_url}{path}", headers=self._headers()
-        )
+        request = urllib.request.Request(f"{self._config.base_url}{path}", headers=self._headers())
         return self._send(request)
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -227,9 +221,7 @@ class LLMClient:
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, TimeoutError):
                 raise LLMTimeoutError(f"The request to {request.full_url} timed out.") from exc
-            raise LLMUnavailableError(
-                f"Could not reach {request.full_url}: {exc.reason}"
-            ) from exc
+            raise LLMUnavailableError(f"Could not reach {request.full_url}: {exc.reason}") from exc
         except TimeoutError as exc:
             raise LLMTimeoutError(f"The request to {request.full_url} timed out.") from exc
         except OSError as exc:

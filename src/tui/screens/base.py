@@ -93,9 +93,7 @@ class BaseScreen(ArrowFocusMixin, WorkerGuardMixin, Screen):
 
     # (key, action) pairs shown in the dim hint bar. Subclasses override with
     # their own actual verbs; this is the generic fallback.
-    HINTS: tuple[tuple[str, str], ...] = (
-        ("esc", "back"),
-    )
+    HINTS: tuple[tuple[str, str], ...] = (("esc", "back"),)
 
     def compose(self) -> ComposeResult:
         yield Static(masthead_markup(self.SCREEN_TITLE), classes="masthead")

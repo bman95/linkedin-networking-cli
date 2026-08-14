@@ -63,6 +63,7 @@ ACCEPTED_STATUSES = frozenset({ContactStatus.ACCEPTED})
 
 class Campaign(SQLModel, table=True):
     """Campaign model for storing LinkedIn networking campaigns"""
+
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(index=True)
     description: str | None = None
@@ -108,6 +109,7 @@ class Campaign(SQLModel, table=True):
 
 class Contact(SQLModel, table=True):
     """Contact model for storing individual LinkedIn connections"""
+
     # One canonical row per profile within a campaign. The resilient send tail
     # (#39) writes a pre-send marker and later reconciles the SAME row to its
     # final status; this constraint lets that be an atomic INSERT ... ON CONFLICT
@@ -175,6 +177,7 @@ class Contact(SQLModel, table=True):
 
 class Analytics(SQLModel, table=True):
     """Analytics model for tracking campaign performance"""
+
     id: int | None = Field(default=None, primary_key=True)
     campaign_id: int = Field(foreign_key="campaign.id")
 
@@ -195,6 +198,7 @@ class Analytics(SQLModel, table=True):
 
 class Settings(SQLModel, table=True):
     """Settings model for storing app configuration"""
+
     id: int | None = Field(default=None, primary_key=True)
     key: str = Field(index=True, unique=True)
     value: str
@@ -212,6 +216,7 @@ class DailyConnectionCount(SQLModel, table=True):
     cannot be exceeded by quitting and reopening the app; a new local day
     simply starts at a fresh row with count 0.
     """
+
     id: int | None = Field(default=None, primary_key=True)
     date: str = Field(index=True, unique=True)  # YYYY-MM-DD format (local day)
     count: int = Field(default=0)

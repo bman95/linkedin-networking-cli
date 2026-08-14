@@ -5,6 +5,7 @@ Tests AppSettings configuration and environment variable handling.
 """
 
 import os
+import stat
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import TZPATH, available_timezones
@@ -32,6 +33,7 @@ def _zone_bytes(name):
 # AppSettings Initialization Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestAppSettingsInit:
     """Test AppSettings initialization."""
@@ -45,6 +47,15 @@ class TestAppSettingsInit:
             settings = AppSettings()
             assert settings.app_dir.exists()
             assert settings.app_dir == app_dir
+
+    def test_init_restricts_existing_app_directory_permissions(self, tmp_path, monkeypatch):
+        app_dir = tmp_path / ".linkedin-networking-cli"
+        app_dir.mkdir(mode=0o755)
+
+        with patch("pathlib.Path.home", return_value=tmp_path):
+            AppSettings()
+
+        assert stat.S_IMODE(app_dir.stat().st_mode) == 0o700
 
     def test_init_sets_paths(self, app_settings):
         """Test that initialization sets all paths correctly."""
@@ -60,6 +71,7 @@ class TestAppSettingsInit:
 # ============================================================================
 # Credentials Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestCredentials:
@@ -129,6 +141,7 @@ class TestCredentials:
 # Browser Settings Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestBrowserSettings:
     """Test browser settings configuration."""
@@ -190,19 +203,22 @@ class TestBrowserSettings:
 
         assert browser_settings["headless"] is False
 
-    @pytest.mark.parametrize("value,expected", [
-        ("1", True),
-        ("true", True),
-        ("TRUE", True),
-        ("yes", True),
-        ("on", True),
-        ("0", False),
-        ("false", False),
-        ("FALSE", False),
-        ("no", False),
-        ("off", False),
-        ("invalid", False),
-    ])
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            ("1", True),
+            ("true", True),
+            ("TRUE", True),
+            ("yes", True),
+            ("on", True),
+            ("0", False),
+            ("false", False),
+            ("FALSE", False),
+            ("no", False),
+            ("off", False),
+            ("invalid", False),
+        ],
+    )
     def test_get_browser_settings_headless_values(self, monkeypatch, value, expected):
         """Test various headless environment variable values."""
         monkeypatch.setenv("HEADLESS", value)
@@ -257,6 +273,7 @@ class TestBrowserSettings:
 # ============================================================================
 # Fingerprint Settings Tests (locale / timezone / user-agent)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestFingerprintSettings:
@@ -350,9 +367,7 @@ class TestFingerprintSettings:
         the browser keeps its own host timezone rather than being forced to
         UTC."""
         self._clear_env(monkeypatch)
-        monkeypatch.setattr(
-            AppSettings, "_detect_host_timezone", classmethod(lambda cls: None)
-        )
+        monkeypatch.setattr(AppSettings, "_detect_host_timezone", classmethod(lambda cls: None))
         settings = AppSettings()
         assert settings.get_browser_settings()["timezone_id"] is None
 
@@ -383,9 +398,7 @@ class TestTimezoneDetection:
         """A normal /etc/localtime -> .../zoneinfo/Area/Loc symlink resolves."""
         monkeypatch.delenv("TZ", raising=False)
         monkeypatch.setattr(Path, "is_symlink", lambda self: True)
-        monkeypatch.setattr(
-            os, "readlink", lambda p: "/usr/share/zoneinfo/Europe/Berlin"
-        )
+        monkeypatch.setattr(os, "readlink", lambda p: "/usr/share/zoneinfo/Europe/Berlin")
         assert AppSettings._detect_host_timezone() == "Europe/Berlin"
 
     def test_symlink_posix_prefix_is_stripped(self, monkeypatch):
@@ -393,9 +406,7 @@ class TestTimezoneDetection:
         the valid inner IANA id rather than a Playwright-rejected value."""
         monkeypatch.delenv("TZ", raising=False)
         monkeypatch.setattr(Path, "is_symlink", lambda self: True)
-        monkeypatch.setattr(
-            os, "readlink", lambda p: "/usr/share/zoneinfo/posix/Europe/Madrid"
-        )
+        monkeypatch.setattr(os, "readlink", lambda p: "/usr/share/zoneinfo/posix/Europe/Madrid")
         assert AppSettings._detect_host_timezone() == "Europe/Madrid"
 
     def test_etc_timezone_fallback(self, monkeypatch, tmp_path):
@@ -411,9 +422,7 @@ class TestTimezoneDetection:
             return real_read_text(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "read_text", fake_read_text)
-        monkeypatch.setattr(
-            Path, "exists", lambda self: str(self) == "/etc/timezone"
-        )
+        monkeypatch.setattr(Path, "exists", lambda self: str(self) == "/etc/timezone")
         assert AppSettings._detect_host_timezone() == "Asia/Kolkata"
 
     def test_copied_localtime_matched_by_bytes(self, monkeypatch):
@@ -428,8 +437,7 @@ class TestTimezoneDetection:
 
         target_zone = "America/New_York"
         zone_path = next(
-            (Path(base) / target_zone for base in TZPATH
-             if (Path(base) / target_zone).is_file()),
+            (Path(base) / target_zone for base in TZPATH if (Path(base) / target_zone).is_file()),
             None,
         )
         if zone_path is None:
@@ -463,7 +471,8 @@ class TestTimezoneDetection:
         monkeypatch.setattr(Path, "is_symlink", lambda self: False)
         monkeypatch.setattr(Path, "exists", lambda self: False)
         monkeypatch.setattr(
-            Path, "read_bytes",
+            Path,
+            "read_bytes",
             lambda self: (_ for _ in ()).throw(OSError("no localtime")),
         )
         assert AppSettings._detect_host_timezone() is None
@@ -472,6 +481,7 @@ class TestTimezoneDetection:
 # ============================================================================
 # Automation Settings Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestAutomationSettings:
@@ -536,8 +546,8 @@ class TestAutomationSettings:
         assert auto_settings["action_delay_max"] == 6
         assert auto_settings["max_actions_per_minute"] == 10
 
-    def test_get_automation_settings_zero_values(self, monkeypatch):
-        """Test automation settings with zero values."""
+    def test_get_automation_settings_rejects_unsafe_zero_values(self, monkeypatch, caplog):
+        """A hand-edited environment cannot disable required safety limits."""
         monkeypatch.setenv("CONNECTION_DELAY_MIN", "0")
         monkeypatch.setenv("CONNECTION_DELAY_MAX", "0")
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "0")
@@ -547,7 +557,37 @@ class TestAutomationSettings:
 
         assert auto_settings["connection_delay_min"] == 0
         assert auto_settings["connection_delay_max"] == 0
-        assert auto_settings["daily_connection_limit"] == 0
+        assert auto_settings["daily_connection_limit"] == 20
+        assert "daily_connection_limit" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("minimum", "maximum", "expected"),
+        [
+            ("10", "2", (2, 5)),
+            ("-1", "5", (2, 5)),
+        ],
+    )
+    def test_invalid_connection_delay_range_falls_back_as_a_pair(
+        self, monkeypatch, minimum, maximum, expected
+    ):
+        monkeypatch.setenv("CONNECTION_DELAY_MIN", minimum)
+        monkeypatch.setenv("CONNECTION_DELAY_MAX", maximum)
+
+        auto = AppSettings().get_automation_settings()
+
+        assert (auto["connection_delay_min"], auto["connection_delay_max"]) == expected
+
+    def test_invalid_humanization_values_fall_back(self, monkeypatch):
+        monkeypatch.setenv("TYPING_DELAY_MIN", "500")
+        monkeypatch.setenv("TYPING_DELAY_MAX", "10")
+        monkeypatch.setenv("ACTION_DELAY_MIN", "-1")
+        monkeypatch.setenv("MAX_ACTIONS_PER_MINUTE", "0")
+
+        auto = AppSettings().get_automation_settings()
+
+        assert (auto["typing_delay_min"], auto["typing_delay_max"]) == (50, 150)
+        assert (auto["action_delay_min"], auto["action_delay_max"]) == (1, 4)
+        assert auto["max_actions_per_minute"] == 20
 
     def test_get_automation_settings_types(self, app_settings):
         """Test that automation settings returns integers."""
@@ -564,18 +604,21 @@ class TestAutomationSettings:
         assert isinstance(auto_settings["action_delay_max"], int)
         assert isinstance(auto_settings["max_actions_per_minute"], int)
 
-    @pytest.mark.parametrize("env_var,default_value", [
-        ("CONNECTION_DELAY_MIN", 2),
-        ("CONNECTION_DELAY_MAX", 5),
-        ("DAILY_CONNECTION_LIMIT", 20),
-        ("CONNECTION_COOLDOWN", 0),
-        ("SEARCH_LIMIT", 100),
-        ("TYPING_DELAY_MIN", 50),
-        ("TYPING_DELAY_MAX", 150),
-        ("ACTION_DELAY_MIN", 1),
-        ("ACTION_DELAY_MAX", 4),
-        ("MAX_ACTIONS_PER_MINUTE", 20),
-    ])
+    @pytest.mark.parametrize(
+        "env_var,default_value",
+        [
+            ("CONNECTION_DELAY_MIN", 2),
+            ("CONNECTION_DELAY_MAX", 5),
+            ("DAILY_CONNECTION_LIMIT", 20),
+            ("CONNECTION_COOLDOWN", 0),
+            ("SEARCH_LIMIT", 100),
+            ("TYPING_DELAY_MIN", 50),
+            ("TYPING_DELAY_MAX", 150),
+            ("ACTION_DELAY_MIN", 1),
+            ("ACTION_DELAY_MAX", 4),
+            ("MAX_ACTIONS_PER_MINUTE", 20),
+        ],
+    )
     def test_automation_settings_individual_defaults(self, monkeypatch, env_var, default_value):
         """Test individual automation setting defaults."""
         monkeypatch.delenv(env_var, raising=False)
@@ -621,6 +664,20 @@ class TestConfigOverrides:
         auto = AppSettings().get_automation_settings()
         for key, expected in values.items():
             assert auto[key] == expected
+
+    def test_save_overrides_creates_private_config_file(self):
+        settings = AppSettings()
+        settings.save_overrides({"search_limit": 50})
+
+        assert stat.S_IMODE(settings.config_path.stat().st_mode) == 0o600
+
+    def test_invalid_persisted_range_is_validated_after_precedence(self):
+        settings = AppSettings()
+        settings.config_path.write_text('{"connection_delay_min": 9, "connection_delay_max": 1}')
+
+        auto = settings.get_automation_settings()
+
+        assert (auto["connection_delay_min"], auto["connection_delay_max"]) == (2, 5)
 
     def test_save_overrides_rejects_unknown_keys(self):
         with pytest.raises(ValueError):
@@ -702,10 +759,25 @@ class TestNavigationSettings:
         monkeypatch.setenv("NAV_MAX_RETRIES", "0")
         assert AppSettings().get_navigation_settings()["max_retries"] == 0
 
+    @pytest.mark.parametrize(
+        ("env_var", "invalid", "key", "fallback"),
+        [
+            ("NAV_GOTO_TIMEOUT_MS", "0", "goto_timeout_ms", 30000),
+            ("NAV_MAX_RETRIES", "-1", "max_retries", 2),
+            ("NAV_RETRY_BACKOFF_BASE_S", "-1", "retry_backoff_base_s", 3),
+            ("NAV_HARD_TIMEOUT_MARGIN_S", "-1", "hard_timeout_margin_s", 15),
+            ("NAV_INTERACTION_WATCHDOG_S", "0", "interaction_watchdog_s", 240),
+        ],
+    )
+    def test_unsafe_values_fall_back(self, monkeypatch, env_var, invalid, key, fallback):
+        monkeypatch.setenv(env_var, invalid)
+        assert AppSettings().get_navigation_settings()[key] == fallback
+
 
 # ============================================================================
 # Env-var int parsing guard
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestEnvIntHelper:
@@ -767,8 +839,8 @@ class TestAutomationSettingsGuardedParsing:
         monkeypatch.setenv("CONNECTION_DELAY_MIN", "oops")
         monkeypatch.setenv("SEARCH_LIMIT", "250")
         auto = AppSettings().get_automation_settings()
-        assert auto["connection_delay_min"] == 2   # default (malformed)
-        assert auto["search_limit"] == 250          # honored
+        assert auto["connection_delay_min"] == 2  # default (malformed)
+        assert auto["search_limit"] == 250  # honored
 
 
 @pytest.mark.unit
@@ -797,6 +869,7 @@ class TestNavigationSettingsGuardedParsing:
 # Path Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestPaths:
     """Test path configurations."""
@@ -824,6 +897,7 @@ class TestPaths:
 # ============================================================================
 # Integration and Edge Cases
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestSettingsEdgeCases:

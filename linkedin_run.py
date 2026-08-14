@@ -11,6 +11,7 @@ importing app modules.
 """
 
 import argparse
+import os
 import sys
 
 # Initialize logging system first
@@ -77,6 +78,9 @@ def main(argv=None):
     code instead of the conventional 130.
     """
     args = _build_parser().parse_args(argv)
+    injected_headless_default = "HEADLESS" not in os.environ
+    if injected_headless_default:
+        os.environ["HEADLESS"] = "1"
     try:
         return CampaignRunner().run_noninteractive(args.campaign, args.max)
     except KeyboardInterrupt:
@@ -105,12 +109,13 @@ def main(argv=None):
         # The traceback rides an INFO record into the main log only — an
         # ERROR with exc_info would dump the very traceback this guard exists
         # to suppress (same reasoning as cli.runner's automation-phase guard).
-        logger.error(
-            "linkedin-run failed: %s", first_line, extra={"console": False}
-        )
+        logger.error("linkedin-run failed: %s", first_line, extra={"console": False})
         logger.info("Unhandled error in linkedin-run: %s", detail, exc_info=True)
         print(f"Error: {first_line}", file=sys.stderr)
         return 1
+    finally:
+        if injected_headless_default:
+            os.environ.pop("HEADLESS", None)
 
 
 if __name__ == "__main__":

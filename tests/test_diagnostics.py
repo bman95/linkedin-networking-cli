@@ -83,6 +83,7 @@ class _BoomRepr:
 # _slugify
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.unit
 class TestSlugify:
     def test_basic_slug(self):
@@ -106,6 +107,7 @@ class TestSlugify:
 # ---------------------------------------------------------------------------
 # capture_error_context
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.unit
 class TestCaptureErrorContext:
@@ -238,9 +240,7 @@ class TestCaptureErrorContext:
                 page, "boom", exc=ValueError("x"), context={"weird": _BoomRepr()}
             )
         assert result["dom_ok"] is True  # capture still completed
-        diag_lines = [
-            r for r in caplog.records if "DIAGNOSTICS error" in r.getMessage()
-        ]
+        diag_lines = [r for r in caplog.records if "DIAGNOSTICS error" in r.getMessage()]
         assert diag_lines, "structured line must fire despite a throwing __repr__"
         assert "<unrepresentable>" in diag_lines[-1].getMessage()
 
@@ -248,6 +248,7 @@ class TestCaptureErrorContext:
 # ---------------------------------------------------------------------------
 # capture_anomaly_context (rate limiting + WARNING severity)
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.unit
 class TestCaptureAnomalyContext:
@@ -306,6 +307,7 @@ class TestCaptureAnomalyContext:
 # ---------------------------------------------------------------------------
 # snapshot_page (ring buffer)
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.unit
 class TestSnapshotPage:
@@ -374,6 +376,7 @@ class TestSnapshotPage:
 # Per-run reset of diagnostics state
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.unit
 class TestResetDiagnosticsRun:
     @pytest.mark.asyncio
@@ -414,6 +417,7 @@ class TestResetDiagnosticsRun:
 # ---------------------------------------------------------------------------
 # Wiring: search_profiles readiness wait captures a bundle before raising
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.unit
 class TestSearchReadinessWiring:
@@ -460,23 +464,23 @@ class TestSearchLoopDiagnosticsWiring:
     """The ring buffer, per-run reset, and anomaly path are wired live."""
 
     @pytest.mark.asyncio
-    async def test_run_resets_rate_limit_and_snapshots_landed_page(
-        self, mock_linkedin_automation
-    ):
+    async def test_run_resets_rate_limit_and_snapshots_landed_page(self, mock_linkedin_automation):
         from database.models import Campaign
 
         campaign = Campaign(name="Loop Test")
         # One search page that yields no profiles, then stop (no next button).
         mock_linkedin_automation.page.query_selector_all = AsyncMock(return_value=[])
         mock_linkedin_automation.page.query_selector = AsyncMock(return_value=None)
+        mock_linkedin_automation.page.content = AsyncMock(return_value="")
 
-        with patch(
-            "automation.linkedin.reset_diagnostics_run"
-        ) as mock_reset, patch(
-            "automation.linkedin.snapshot_page", new=AsyncMock()
-        ) as mock_snapshot, patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
+        with (
+            patch("automation.linkedin.reset_diagnostics_run") as mock_reset,
+            patch("automation.linkedin.snapshot_page", new=AsyncMock()) as mock_snapshot,
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=5)
 
@@ -487,20 +491,21 @@ class TestSearchLoopDiagnosticsWiring:
         assert mock_snapshot.await_args.args[1] == 0
 
     @pytest.mark.asyncio
-    async def test_no_profiles_extracted_captures_anomaly(
-        self, mock_linkedin_automation
-    ):
+    async def test_no_profiles_extracted_captures_anomaly(self, mock_linkedin_automation):
         from database.models import Campaign
 
         campaign = Campaign(name="Anomaly Test")
         mock_linkedin_automation.page.query_selector_all = AsyncMock(return_value=[])
         mock_linkedin_automation.page.query_selector = AsyncMock(return_value=None)
+        mock_linkedin_automation.page.content = AsyncMock(return_value="")
 
-        with patch(
-            "automation.linkedin.capture_anomaly_context", new=AsyncMock()
-        ) as mock_anomaly, patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
+        with (
+            patch("automation.linkedin.capture_anomaly_context", new=AsyncMock()) as mock_anomaly,
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=5)
 
@@ -513,6 +518,7 @@ class TestSearchLoopDiagnosticsWiring:
 # ============================================================================
 # Artifact retention pruning
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestPruneBundles:

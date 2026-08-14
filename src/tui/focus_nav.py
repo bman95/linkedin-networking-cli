@@ -36,6 +36,8 @@ returns to the first — arrows alone can always reach everything.
 
 from __future__ import annotations
 
+from typing import Protocol, cast
+
 from textual import events
 from textual.containers import ScrollableContainer
 from textual.widget import Widget
@@ -44,6 +46,14 @@ from textual.widgets._select import SelectOverlay
 
 _ARROWS = ("up", "down", "left", "right")
 _BACKWARD = ("up", "left")
+
+
+class _FocusHost(Protocol):
+    focused: Widget | None
+
+    def focus_previous(self) -> Widget | None: ...
+
+    def focus_next(self) -> Widget | None: ...
 
 
 def widget_wants_arrow(widget: Widget, key: str) -> bool:
@@ -112,7 +122,8 @@ class ArrowFocusMixin:
     def on_key(self, event: events.Key) -> None:
         if event.key not in _ARROWS:
             return
-        focused = self.focused
+        host = cast(_FocusHost, self)
+        focused = host.focused
         # A hidden widget can hold focus for the instant before its host
         # refocuses (e.g. a just-disarmed ConfirmBar button); leave it alone.
         if focused is None or not focused.focusable:
@@ -121,6 +132,6 @@ class ArrowFocusMixin:
             return
         event.stop()
         if event.key in _BACKWARD:
-            self.focus_previous()
+            host.focus_previous()
         else:
-            self.focus_next()
+            host.focus_next()

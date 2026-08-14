@@ -44,6 +44,7 @@ from cli.helpers import (
 from config.settings import AppSettings
 from database.operations import DatabaseManager
 from utils.logging import get_logger
+from utils.permissions import ensure_private_directory
 
 from .base import BaseScreen, render_status_line
 from .run_panel import AutomationRunPanel, ConfirmBar, RunSpec, run_with_linkedin
@@ -62,7 +63,7 @@ def export_contacts_csv(campaign_name: str, contacts) -> Path:
     since the TUI has no path prompt) lives here.
     """
     export_dir = Path.home() / ".linkedin-networking-cli" / "exports"
-    export_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(export_dir)
     path = export_dir / contacts_csv_filename(campaign_name)
     write_contacts_csv(path, contacts)
     return path
@@ -92,11 +93,16 @@ def render_connect_result(result: dict) -> str:
         if result.get("possibly_sent", 0):
             lines.append(f"Possibly sent: {result.get('possibly_sent', 0)}")
         return "\n".join(lines)
-    headline = (
-        "Run stopped at your request — partial results."
-        if result.get("status") == "cancelled"
-        else "Run complete."
-    )
+    if result.get("status") == "failed":
+        headline = "Run failed — no invitation action completed successfully."
+    elif result.get("status") == "partial_success":
+        headline = "Run completed with failures."
+    else:
+        headline = (
+            "Run stopped at your request — partial results."
+            if result.get("status") == "cancelled"
+            else "Run complete."
+        )
     lines = [
         headline,
         f"Profiles scanned: {result.get('scanned', 0)}",
@@ -329,10 +335,7 @@ class CampaignDetailScreen(BaseScreen):
             f"Industry: {c.industry_display or 'Any'}"
         )
         performance = (
-            f"Sent: {sent}\n"
-            f"Accepted: {accepted}\n"
-            f"Pending: {pending}\n"
-            f"Acceptance Rate: {rate:.1f}%"
+            f"Sent: {sent}\nAccepted: {accepted}\nPending: {pending}\nAcceptance Rate: {rate:.1f}%"
         )
         return CampaignDetail(
             id=self._campaign_id,
@@ -402,9 +405,7 @@ class CampaignDetailScreen(BaseScreen):
     # ── automation actions (issue #42) ────────────────────────────────────
 
     def _resolve_settings(self) -> AppSettings | None:
-        return self._settings if self._settings is not None else getattr(
-            self.app, "settings", None
-        )
+        return self._settings if self._settings is not None else getattr(self.app, "settings", None)
 
     def _cancel_armed_confirms(self) -> None:
         """Disarm every armed confirmation before a different action proceeds.
@@ -458,17 +459,13 @@ class CampaignDetailScreen(BaseScreen):
         if not self._automation_ready():
             return
         if not self._pending:
-            self.panel.set_status(
-                "No pending invites to check for this campaign.", "warn"
-            )
+            self.panel.set_status("No pending invites to check for this campaign.", "warn")
             return
         self._automation_settings = self._resolve_settings()
         self.panel.request(
             RunSpec(
                 action_label="connection check",
-                confirm=(
-                    f"Check connections for '{self._name}' using the smart checker?"
-                ),
+                confirm=(f"Check connections for '{self._name}' using the smart checker?"),
                 body=self.check_body,
                 render=render_check_result,
             )
@@ -488,9 +485,7 @@ class CampaignDetailScreen(BaseScreen):
         if not campaign.active:
             # Defense in depth behind the action-time gate: the campaign may
             # have been deactivated between arming the confirm and this read.
-            raise RuntimeError(
-                "Campaign is inactive — activate it before running."
-            )
+            raise RuntimeError("Campaign is inactive — activate it before running.")
         limit = self._automation_settings.get_automation_settings().get("search_limit", 100)
         self.panel.progress(f"Searching for up to {limit} targeted profiles…")
         results = await automation.search_and_connect(
@@ -545,9 +540,7 @@ class CampaignDetailScreen(BaseScreen):
         Mutations wait for the stop control; the read-only export does not.
         """
         if self.panel.run_active:
-            self._set_status(
-                f"A run is in progress — stop it before {what}.", "warn"
-            )
+            self._set_status(f"A run is in progress — stop it before {what}.", "warn")
             return True
         return False
 
@@ -594,8 +587,7 @@ class CampaignDetailScreen(BaseScreen):
         # A destructive action never fires on a single activation: arm the
         # focused inline confirm (Enter confirms, esc cancels).
         self._set_status(
-            "Delete this campaign and all its contacts? "
-            "Enter to confirm, esc to cancel.",
+            "Delete this campaign and all its contacts? Enter to confirm, esc to cancel.",
             "warn",
         )
         bar.arm()

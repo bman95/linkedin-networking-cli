@@ -56,9 +56,7 @@ class Selector:
     across all candidates at once).
     """
 
-    def __init__(
-        self, name: str, candidates: Sequence[str], *, primary_count: int = 1
-    ):
+    def __init__(self, name: str, candidates: Sequence[str], *, primary_count: int = 1):
         """Build a selector.
 
         Args:
@@ -75,9 +73,7 @@ class Selector:
         if not cleaned:
             raise ValueError(f"Selector {name!r} needs at least one candidate")
         if primary_count < 1:
-            raise ValueError(
-                f"Selector {name!r}: primary_count must be >= 1, got {primary_count}"
-            )
+            raise ValueError(f"Selector {name!r}: primary_count must be >= 1, got {primary_count}")
         self.name = name
         self.candidates: list[str] = cleaned
         # Cap at the candidate count so an over-specified primary_count cannot
@@ -329,18 +325,19 @@ SEARCH_NO_RESULTS = Selector(
 )
 
 # --- Pagination ---
-# The EN/ES aria-labels are co-equal primaries (same stable role attribute, just
-# a locale difference), so matching either is the happy path — only falling
-# through to the SDUI text candidates signals real drift. Hence primary_count=2.
+# The "Next" control dropped its ``aria-label`` in a 2026 SDUI release (the label
+# now lives only on a chevron SVG), so the old EN/ES ``aria-label`` primaries went
+# dead and every page-turn fell through to the text fallback. It does carry a
+# stable, locale-independent ``data-testid`` anchor, so that leads as candidate #0;
+# the ES/EN visible-text candidates are locale fallbacks — only reaching them
+# signals the anchor drifted.
 PAGINATION_NEXT = Selector(
     "pagination_next",
     [
-        "button[aria-label='Next']",
-        "button[aria-label='Siguiente']",
+        "button[data-testid='pagination-controls-next-button-visible']",
         "main button:has-text('Siguiente')",
         "main button:has-text('Next')",
     ],
-    primary_count=2,
 )
 
 # --- Connect control ---
@@ -354,6 +351,27 @@ CONNECT_CONTROL = Selector(
     "connect_control",
     ["a[aria-label]", "button[aria-label]", "[role='button'][aria-label]"],
 )
+
+# --- Profile overflow ("More") menu ---
+# On a follow-primary profile (creator mode) the top card offers
+# [Seguir] [Enviar mensaje] [Más v] and the Connect action exists ONLY inside the
+# "Más" dropdown. Verified live (2026-08): neither the trigger nor the menu item
+# carries an ``aria-label`` — the item is a bare ``<a role="menuitem">Conectar</a>``
+# — so CONNECT_CONTROL (which requires an aria-label, and is disambiguated by the
+# profile name inside it) can never reach either one.
+#
+# Like CONNECT_CONTROL, these two only narrow the *candidate pool*; the call site
+# (``_find_connect_in_more_menu``) picks the right element by comparing normalized
+# visible text. Doing the text match in Python rather than in the selector is not
+# a preference — both Playwright text engines are unusable here:
+#   - ``:text-is('Más')`` matches an element's own IMMEDIATE text, and the label
+#     lives in a nested ``<span>``, so ``button:text-is('Más')`` matches nothing.
+#   - ``:has-text('Más')`` is substring + case-insensitive and also sees hidden
+#     text, so it matched 14 buttons on a page that has exactly 2.
+# Getting this wrong is not merely a miss: "Denunciar/bloquear" sits directly
+# below "Conectar" in the same menu, so a loose match is a dangerous one.
+PROFILE_MORE_ACTIONS = Selector("profile_more_actions", ["main button"])
+PROFILE_MENU_ITEM = Selector("profile_menu_item", ["[role='menuitem']"])
 
 # --- Invitation modal buttons ---
 # The invitation modal is not a standard <dialog>, so its buttons are located by

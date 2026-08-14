@@ -67,6 +67,7 @@ import asyncio
 import time
 import urllib.parse
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -164,9 +165,7 @@ def _split(url: str) -> tuple[str, dict[str, str]]:
     path = (parsed.path or "").rstrip("/").lower()
     query = {
         key: values[0]
-        for key, values in urllib.parse.parse_qs(
-            parsed.query, keep_blank_values=True
-        ).items()
+        for key, values in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items()
     }
     return path, query
 
@@ -284,9 +283,7 @@ async def sweep_unexpected_overlay(page, *, context: dict | None = None) -> bool
     bundle_context = {"overlay_matches": count}
     if context:
         bundle_context.update(context)
-    await capture_anomaly_context(
-        page, "unexpected_overlay", context=bundle_context
-    )
+    await capture_anomaly_context(page, "unexpected_overlay", context=bundle_context)
     return True
 
 
@@ -317,9 +314,7 @@ async def _raise_challenge(page, requested_url, landed_url, kind, context):
     if context:
         bundle_context.update(context)
     try:
-        exc.evidence = await capture_error_context(
-            page, step, exc=exc, context=bundle_context
-        )
+        exc.evidence = await capture_error_context(page, step, exc=exc, context=bundle_context)
     except Exception as capture_exc:  # pragma: no cover - defensive backstop
         logger.error("Evidence capture failed for %s: %s", step, capture_exc)
     raise exc
@@ -430,7 +425,7 @@ async def _goto_with_retry(
       relaunch on every slow load, which is both wasteful and wrong.
     """
     hard = timeout / 1000 + hard_timeout_margin_s
-    goto_kwargs = {"timeout": timeout}
+    goto_kwargs: dict[str, Any] = {"timeout": timeout}
     if wait_until is not None:
         goto_kwargs["wait_until"] = wait_until
 
@@ -450,8 +445,7 @@ async def _goto_with_retry(
             # on a dead page. A driver-side PlaywrightTimeoutError (slow page) is
             # deliberately NOT caught here — it falls through to propagate plain.
             raise PlaywrightError(
-                f"Navigation to {url!r} hung past {hard:.0f}s — "
-                "renderer unresponsive"
+                f"Navigation to {url!r} hung past {hard:.0f}s — renderer unresponsive"
             ) from exc
         except PlaywrightTimeoutError:
             # The page is reachable but slow — a normal navigation timeout, not a
@@ -676,8 +670,7 @@ async def navigate_guarded(
         if recover is None or not _is_crash_error(exc):
             raise
         logger.warning(
-            "Renderer crash during navigation to %r (%s) — refreshing context "
-            "and retrying once",
+            "Renderer crash during navigation to %r (%s) — refreshing context and retrying once",
             url,
             exc,
         )
@@ -689,8 +682,7 @@ async def navigate_guarded(
             # recover error chained over it would make the caller misclassify a
             # page crash as a browser-startup/teardown failure.
             logger.error(
-                "Context refresh after crash failed (%s); re-raising original "
-                "crash for %r",
+                "Context refresh after crash failed (%s); re-raising original crash for %r",
                 recover_exc,
                 url,
             )
@@ -766,9 +758,9 @@ async def confirm_logged_in_dom(
         except Exception:
             landed_url = ""
         # A challenge may have replaced the page after the URL settled; re-check.
-        kind = landed_on_challenge(landed_url)
-        if kind:
-            await _raise_challenge(page, "login-confirmation", landed_url, kind, context)
+        challenge_kind = landed_on_challenge(landed_url)
+        if challenge_kind:
+            await _raise_challenge(page, "login-confirmation", landed_url, challenge_kind, context)
         not_landed = UnexpectedLandingException(
             "Login URL settled but no logged-in nav landmark "
             f"({sel.GLOBAL_NAV_ME.css}) rendered; treating as not authenticated "
@@ -848,15 +840,12 @@ async def verify_listing_rendered(
         landed_url = ""
     kind = landed_on_challenge(landed_url)
     if kind:
-        await _raise_challenge(
-            page, "listing-verification", landed_url, kind, context
-        )
+        await _raise_challenge(page, "listing-verification", landed_url, kind, context)
 
     # Reload once before trusting "no results" — the listing may simply not have
     # rendered on the first paint.
     logger.warning(
-        "Listing did not render within %dms; reloading once before trusting "
-        "'no results'",
+        "Listing did not render within %dms; reloading once before trusting 'no results'",
         ready_timeout_ms,
     )
     try:
@@ -871,9 +860,7 @@ async def verify_listing_rendered(
         landed_url = ""
     kind = landed_on_challenge(landed_url)
     if kind:
-        await _raise_challenge(
-            page, "listing-verification", landed_url, kind, context
-        )
+        await _raise_challenge(page, "listing-verification", landed_url, kind, context)
 
     outcome = await _attempt()
     if outcome == "ready":
@@ -884,9 +871,7 @@ async def verify_listing_rendered(
     # Still nothing after a reload: the listing is genuinely missing — fail loud
     # through the registry so a layout change surfaces as a selector-missing
     # failure with an evidence bundle, rather than a silent "no results".
-    await ready_selector.fail_loud(
-        page, context=context, timeout=ready_timeout_ms
-    )
+    await ready_selector.fail_loud(page, context=context, timeout=ready_timeout_ms)
     return False  # pragma: no cover - fail_loud never returns
 
 

@@ -42,7 +42,9 @@ async def submit_form(pilot, screen) -> None:
     await pilot.press("enter")
 
 
-async def wait_status(pilot, needle: str, status_id: str = "#create-status", tries: int = 60) -> str:
+async def wait_status(
+    pilot, needle: str, status_id: str = "#create-status", tries: int = 60
+) -> str:
     status = pilot.app.screen.query_one(status_id, Static)
     for _ in range(tries):
         if needle in str(status.render()):
@@ -222,13 +224,15 @@ async def test_edit_preserves_non_curated_location(db_manager: DatabaseManager):
     Regression: the form previously reset a non-curated stored location to
     'Any', silently dropping the campaign's geoUrn on the next save.
     """
-    created = db_manager.create_campaign({
-        "name": "Tokyo campaign",
-        "daily_limit": 10,
-        "geo_urn": TOKYO["geoUrn"],
-        "location_display": TOKYO["name"],
-        "message_template": "Hi {name}!",
-    })
+    created = db_manager.create_campaign(
+        {
+            "name": "Tokyo campaign",
+            "daily_limit": 10,
+            "geo_urn": TOKYO["geoUrn"],
+            "location_display": TOKYO["name"],
+            "message_template": "Hi {name}!",
+        }
+    )
     app = LinkedInTUI(db_manager=db_manager)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -312,9 +316,7 @@ async def test_reentering_search_mode_reenables_stale_disabled_input(db_manager:
         query_box = screen.query_one("#field-location-query", Input)
         assert query_box.disabled
         assert app.focused is not query_box
-        assert "still running" in str(
-            screen.query_one("#create-status", Static).render()
-        )
+        assert "still running" in str(screen.query_one("#create-status", Static).render())
         screen.query_one("#field-location", Select).value = "Any"
         await pilot.pause()
 
@@ -330,9 +332,7 @@ async def test_reentering_search_mode_reenables_stale_disabled_input(db_manager:
         query_box = screen.query_one("#field-location-query", Input)
         assert not query_box.disabled
         assert app.focused is query_box
-        assert "Type a location" in str(
-            screen.query_one("#create-status", Static).render()
-        )
+        assert "Type a location" in str(screen.query_one("#create-status", Static).render())
 
 
 @pytest.mark.unit

@@ -97,26 +97,41 @@ def campaign_form_widgets() -> ComposeResult:
             allow_blank=False,
             id="field-location",
         )
-        yield Label("Search query", classes="field-label loc-conditional",
-                    id="label-location-query")
-        yield Input(placeholder="e.g. Madrid — press enter to search (logs in)",
-                    id="field-location-query", classes="loc-conditional")
-        yield Label("Search results", classes="field-label loc-conditional",
-                    id="label-location-results")
+        yield Label(
+            "Search query", classes="field-label loc-conditional", id="label-location-query"
+        )
+        yield Input(
+            placeholder="e.g. Madrid — press enter to search (logs in)",
+            id="field-location-query",
+            classes="loc-conditional",
+        )
+        yield Label(
+            "Search results", classes="field-label loc-conditional", id="label-location-results"
+        )
         # OptionList, not Select: a Select without allow_blank=False prepends a
         # blank sentinel at index 0, so the natural keyboard sequence Enter
         # (open) Enter (pick) silently selected the sentinel instead of the
         # first result. An OptionList has no such sentinel — arrows move,
         # Enter picks the highlighted result directly.
         yield OptionList(id="field-location-results", classes="loc-conditional")
-        yield Label("geoUrn code (LinkedIn URL: geoUrn=[\"CODE\"])",
-                    classes="field-label loc-conditional", id="label-location-geourn")
-        yield Input(placeholder="e.g. 90000084", id="field-location-geourn",
-                    classes="loc-conditional")
-        yield Label("Location name (for display)",
-                    classes="field-label loc-conditional", id="label-location-name")
-        yield Input(placeholder="Defaults to 'Custom Location (<geoUrn>)'",
-                    id="field-location-name", classes="loc-conditional")
+        yield Label(
+            'geoUrn code (LinkedIn URL: geoUrn=["CODE"])',
+            classes="field-label loc-conditional",
+            id="label-location-geourn",
+        )
+        yield Input(
+            placeholder="e.g. 90000084", id="field-location-geourn", classes="loc-conditional"
+        )
+        yield Label(
+            "Location name (for display)",
+            classes="field-label loc-conditional",
+            id="label-location-name",
+        )
+        yield Input(
+            placeholder="Defaults to 'Custom Location (<geoUrn>)'",
+            id="field-location-name",
+            classes="loc-conditional",
+        )
         yield Static("", id="hint-location", classes="field-hint")
         yield Label("Connection degree", classes="field-label")
         yield Select(
@@ -192,12 +207,18 @@ class CampaignFormScreen(BaseScreen):
 
     # ── dirty-form guard ──────────────────────────────────────────────────
 
-    _SNAPSHOT_FIELDS = ("#field-name", "#field-description", "#field-keywords",
-                        "#field-daily", "#field-message",
-                        # Conditional location inputs: a typed custom geoUrn or
-                        # search query is typed work too — esc must warn first.
-                        "#field-location-query", "#field-location-geourn",
-                        "#field-location-name")
+    _SNAPSHOT_FIELDS = (
+        "#field-name",
+        "#field-description",
+        "#field-keywords",
+        "#field-daily",
+        "#field-message",
+        # Conditional location inputs: a typed custom geoUrn or
+        # search query is typed work too — esc must warn first.
+        "#field-location-query",
+        "#field-location-geourn",
+        "#field-location-name",
+    )
     _SNAPSHOT_SELECTS = ("#field-location", "#field-network", "#field-industry")
 
     def _snapshot(self) -> tuple:
@@ -217,16 +238,10 @@ class CampaignFormScreen(BaseScreen):
         throw away typed work.
         """
         locked = getattr(self, "_created", False) or getattr(self, "_saved", False)
-        dirty = (
-            not locked
-            and self._baseline is not None
-            and self._snapshot() != self._baseline
-        )
+        dirty = not locked and self._baseline is not None and self._snapshot() != self._baseline
         if dirty and not self._discard_confirming:
             self._discard_confirming = True
-            self._set_status(
-                "Unsaved changes — press esc again to discard them.", "warn"
-            )
+            self._set_status("Unsaved changes — press esc again to discard them.", "warn")
             return
         self.app.pop_screen()
 
@@ -297,9 +312,7 @@ class CampaignFormScreen(BaseScreen):
     def _refresh_location_options(self, selected: str) -> None:
         """Rebuild the Location select (curated + overrides + sentinels)."""
         select = self.query_one("#field-location", Select)
-        select.set_options(
-            [(n, n) for n in _location_options(tuple(self._location_overrides))]
-        )
+        select.set_options([(n, n) for n in _location_options(tuple(self._location_overrides))])
         select.value = selected
 
     # ── online search ─────────────────────────────────────────────────────
@@ -319,9 +332,7 @@ class CampaignFormScreen(BaseScreen):
         db = getattr(app, "db_manager", None)
         settings = getattr(app, "settings", None)
         if db is None or settings is None:
-            self._set_status(
-                "Online search requires database access and app settings.", "error"
-            )
+            self._set_status("Online search requires database access and app settings.", "error")
             return
         self._search_in_flight = True
         self._search_app_ref = app
@@ -363,9 +374,7 @@ class CampaignFormScreen(BaseScreen):
         """Login/progress sink (worker thread) → status line."""
         self.marshal(self._search_app_ref, self._set_status, str(message))
 
-    def _search_done(
-        self, query: str, results: list | None, error: str | None
-    ) -> None:
+    def _search_done(self, query: str, results: list | None, error: str | None) -> None:
         self._search_in_flight = False
         # Stale-search guard: the user may have switched the Location select
         # away from "Search location online…" (or the form may have already
@@ -433,8 +442,7 @@ def read_form(screen: CampaignFormScreen) -> tuple[dict | None, tuple[str, str] 
         daily_limit = 0
     if not DAILY_LIMIT_MIN <= daily_limit <= DAILY_LIMIT_MAX:
         return None, (
-            f"Daily limit must be a number between {DAILY_LIMIT_MIN} and "
-            f"{DAILY_LIMIT_MAX}.",
+            f"Daily limit must be a number between {DAILY_LIMIT_MIN} and {DAILY_LIMIT_MAX}.",
             "#field-daily",
         )
 
@@ -444,9 +452,13 @@ def read_form(screen: CampaignFormScreen) -> tuple[dict | None, tuple[str, str] 
 
     description = screen.query_one("#field-description", Input).value.strip()
     keywords = screen.query_one("#field-keywords", Input).value.strip()
-    location_display = screen.query_one("#field-location", Select).value
-    network_display = screen.query_one("#field-network", Select).value
-    industry_display = screen.query_one("#field-industry", Select).value
+    location_value = screen.query_one("#field-location", Select).value
+    network_value = screen.query_one("#field-network", Select).value
+    industry_value = screen.query_one("#field-industry", Select).value
+    location_display = location_value if isinstance(location_value, str) else ANY
+    network_display = network_value if isinstance(network_value, str) else DEFAULT_NETWORK
+    industry_display = industry_value if isinstance(industry_value, str) else ANY
+    geo_urn: str | None
 
     if location_display == SEARCH_ONLINE:
         return None, (
@@ -456,12 +468,10 @@ def read_form(screen: CampaignFormScreen) -> tuple[dict | None, tuple[str, str] 
     if location_display == CUSTOM_GEO:
         geo_urn = screen.query_one("#field-location-geourn", Input).value.strip()
         if not geo_urn:
-            return None, ("Enter a geoUrn code for the custom location.",
-                          "#field-location-geourn")
+            return None, ("Enter a geoUrn code for the custom location.", "#field-location-geourn")
         # Mirror the classic CLI's validator: a geoUrn is a numeric code.
         if not geo_urn.isdigit():
-            return None, ("geoUrn must be a numeric code.",
-                          "#field-location-geourn")
+            return None, ("geoUrn must be a numeric code.", "#field-location-geourn")
         custom_name = screen.query_one("#field-location-name", Input).value.strip()
         location_display = custom_name or f"Custom Location ({geo_urn})"
     elif location_display in screen._location_overrides:
@@ -504,15 +514,24 @@ def fill_form(screen: CampaignFormScreen, campaign) -> None:
     curated = get_location_display_names()
     if location_display and location_display not in curated and geo_urn:
         screen._location_overrides[location_display] = geo_urn
-    selected = location_display if location_display in _location_options(
-        tuple(screen._location_overrides)
-    ) and location_display not in (SEARCH_ONLINE, CUSTOM_GEO) else ANY
+    selected = (
+        location_display
+        if location_display in _location_options(tuple(screen._location_overrides))
+        and location_display not in (SEARCH_ONLINE, CUSTOM_GEO)
+        else ANY
+    )
     screen._refresh_location_options(selected=selected or ANY)
 
-    _set_select(screen, "#field-network", campaign.network_display, DEFAULT_NETWORK,
-                get_network_display_names())
-    _set_select(screen, "#field-industry", campaign.industry_display, ANY,
-                get_industry_display_names())
+    _set_select(
+        screen,
+        "#field-network",
+        campaign.network_display,
+        DEFAULT_NETWORK,
+        get_network_display_names(),
+    )
+    _set_select(
+        screen, "#field-industry", campaign.industry_display, ANY, get_industry_display_names()
+    )
 
 
 def _set_select(screen, selector: str, value: str | None, default: str, options) -> None:
@@ -523,8 +542,14 @@ def _set_select(screen, selector: str, value: str | None, default: str, options)
 # hint Statics it can show — reset at the start of every run so a re-run
 # whose new description no longer mentions a field doesn't leave a stale
 # amber flag / "You said: …" hint from an earlier run.
-_FLAGGABLE_FIELDS = ("#field-keywords", "#field-daily", "#field-message",
-                     "#field-location", "#field-industry", "#field-network")
+_FLAGGABLE_FIELDS = (
+    "#field-keywords",
+    "#field-daily",
+    "#field-message",
+    "#field-location",
+    "#field-industry",
+    "#field-network",
+)
 _HINT_SELECTORS = ("#hint-location", "#hint-industry", "#hint-network")
 
 
@@ -619,9 +644,7 @@ def fill_form_from_extraction(screen: CampaignFormScreen, result) -> tuple[int, 
     return applied, flagged
 
 
-def _apply_match(
-    screen, field_selector: str, hint_selector: str, match
-) -> tuple[bool, str | None]:
+def _apply_match(screen, field_selector: str, hint_selector: str, match) -> tuple[bool, str | None]:
     """Apply one fuzzy-match result to its Select + hint Static; flag on miss.
 
     Never invents an option: a matched name is one of the field's own curated

@@ -123,9 +123,7 @@ async def test_toggle_expands_and_focuses_the_model_select(db_manager: DatabaseM
 
 
 @pytest.mark.unit
-async def test_toggle_focuses_the_textarea_in_hosted_mode(
-    db_manager: DatabaseManager, monkeypatch
-):
+async def test_toggle_focuses_the_textarea_in_hosted_mode(db_manager: DatabaseManager, monkeypatch):
     """In hosted mode the model select is hidden, so it must not receive
     focus; the TextArea (the first visible control) does instead."""
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
@@ -152,7 +150,9 @@ async def test_happy_path_prefills_unflagged_fields_and_focuses_name(db_manager:
 
         result = _result(
             data=_extracted(
-                name="SF Engineers", keywords="python", daily_limit=15,
+                name="SF Engineers",
+                keywords="python",
+                daily_limit=15,
                 message_template="Hi {name}!",
             ),
             location=MatchResult("San Francisco Bay Area", "San Francisco", False),
@@ -333,7 +333,9 @@ async def test_daily_limit_flag_persists_then_clears_on_genuine_edit(db_manager:
         screen = await goto_create(pilot)
         panel = await expand_panel(pilot, screen)
 
-        result = _result(data=_extracted(name="Big limit", daily_limit=100), flagged={"daily_limit"})
+        result = _result(
+            data=_extracted(name="Big limit", daily_limit=100), flagged={"daily_limit"}
+        )
         panel.check_model_available = lambda *a, **k: True
         panel.perform_extraction = lambda *a, **k: result
 
@@ -508,9 +510,9 @@ async def test_rerun_clears_stale_flag_and_hint_when_no_longer_mentioned(
         panel.check_model_available = lambda *a, **k: True
         panel.perform_extraction = lambda *a, **k: first
 
-        panel.query_one("#ai-assist-input", TextArea).text = (
-            "connect with a lot of people in Atlantis"
-        )
+        panel.query_one(
+            "#ai-assist-input", TextArea
+        ).text = "connect with a lot of people in Atlantis"
         await pilot.pause()
         await press_button(pilot, panel, "#ai-assist-run")
         await wait_until(pilot, lambda: not panel._busy)
@@ -766,8 +768,8 @@ async def test_hosted_consent_shown_once_persists_and_decline_skips_extraction(
 
         calls = []
         panel.check_model_available = lambda *a, **k: True
-        panel.perform_extraction = lambda *a, **k: calls.append(1) or _result(
-            data=_extracted(name="Hosted")
+        panel.perform_extraction = lambda *a, **k: (
+            calls.append(1) or _result(data=_extracted(name="Hosted"))
         )
 
         panel.query_one("#ai-assist-input", TextArea).text = "recruiters in NYC"
@@ -850,8 +852,8 @@ async def test_hosted_consent_gate_fails_closed_when_db_manager_unavailable(
 
         calls = []
         panel.check_model_available = lambda *a, **k: True
-        panel.perform_extraction = lambda *a, **k: calls.append(1) or _result(
-            data=_extracted(name="Hosted")
+        panel.perform_extraction = lambda *a, **k: (
+            calls.append(1) or _result(data=_extracted(name="Hosted"))
         )
 
         panel.query_one("#ai-assist-input", TextArea).text = "recruiters in NYC"

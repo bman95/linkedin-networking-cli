@@ -152,9 +152,7 @@ class TestChatJson:
             def read(self):
                 return b"<html>not json</html>"
 
-        with patch(
-            "urllib.request.urlopen", return_value=_BadResponse({"ignored": True})
-        ):
+        with patch("urllib.request.urlopen", return_value=_BadResponse({"ignored": True})):
             with pytest.raises(LLMResponseError):
                 client.chat_json([{"role": "user", "content": "x"}], {})
 
@@ -272,7 +270,9 @@ class TestPullModel:
         lines = [json.dumps({"error": "no space left on device"}).encode()]
         with patch("urllib.request.urlopen", return_value=_FakeStream(lines)):
             with pytest.raises(ModelPullError, match="no space left"):
-                client.pull_model("gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False)
+                client.pull_model(
+                    "gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False
+                )
 
     def test_should_stop_ends_the_stream_early_without_raising(self):
         client = LLMClient(_config())
@@ -308,7 +308,9 @@ class TestPullModel:
             side_effect=urllib.error.HTTPError("u", 404, "not found", {}, None),
         ):
             with pytest.raises(ModelPullError):
-                client.pull_model("gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False)
+                client.pull_model(
+                    "gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False
+                )
 
     def test_disk_space_http_error_maps_to_pull_error(self):
         client = LLMClient(_config())
@@ -317,7 +319,9 @@ class TestPullModel:
             side_effect=urllib.error.HTTPError("u", 500, "server error", {}, None),
         ):
             with pytest.raises(ModelPullError):
-                client.pull_model("gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False)
+                client.pull_model(
+                    "gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False
+                )
 
     def test_connection_drop_maps_to_unavailable(self):
         client = LLMClient(_config())
@@ -326,4 +330,6 @@ class TestPullModel:
             side_effect=urllib.error.URLError(ConnectionResetError()),
         ):
             with pytest.raises(LLMUnavailableError):
-                client.pull_model("gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False)
+                client.pull_model(
+                    "gemma3:1b", on_progress=lambda e: None, should_stop=lambda: False
+                )

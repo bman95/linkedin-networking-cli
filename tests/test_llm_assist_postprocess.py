@@ -138,9 +138,7 @@ class TestCleanKeywords:
         assert flagged is True
 
     def test_comma_segment_of_location_is_dropped(self):
-        cleaned, flagged = clean_keywords(
-            "New York, recruiter", location_text="New York, NY"
-        )
+        cleaned, flagged = clean_keywords("New York, recruiter", location_text="New York, NY")
         assert cleaned == "recruiter"
         assert flagged is True
 

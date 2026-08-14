@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Any, cast
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -188,8 +189,9 @@ class HomeScreen(WorkerGuardMixin, Screen):
             summary = self._gather(app)
         except Exception:  # never crash the home screen
             logger.debug("Could not gather home summary", exc_info=True)
-            summary = HomeSummary(configured=None, campaigns=None,
-                                  used_today=None, active_limits=None, db_ok=False)
+            summary = HomeSummary(
+                configured=None, campaigns=None, used_today=None, active_limits=None, db_ok=False
+            )
         self.marshal_load(app, generation, self._populate, summary)
 
     def _gather(self, app: App) -> HomeSummary:
@@ -211,25 +213,37 @@ class HomeScreen(WorkerGuardMixin, Screen):
         # the same rule LinkedInAutomation enforces with.
         fallback_limit = settings.get_automation_settings()["daily_connection_limit"]
 
-        db = app.db_manager
+        db = cast(Any, app).db_manager
         if db is None:
-            return HomeSummary(configured=configured, campaigns=None,
-                              used_today=None, active_limits=None, db_ok=False)
+            return HomeSummary(
+                configured=configured,
+                campaigns=None,
+                used_today=None,
+                active_limits=None,
+                db_ok=False,
+            )
         try:
             campaigns = db.get_campaigns(active_only=False)
             active_limits = tuple(
-                effective_daily_limit(c.daily_limit, fallback_limit)
-                for c in campaigns
-                if c.active
+                effective_daily_limit(c.daily_limit, fallback_limit) for c in campaigns if c.active
             )
             used_today = db.get_daily_connection_count(date.today().isoformat())
-            return HomeSummary(configured=configured, campaigns=len(campaigns),
-                              used_today=used_today, active_limits=active_limits,
-                              db_ok=True)
+            return HomeSummary(
+                configured=configured,
+                campaigns=len(campaigns),
+                used_today=used_today,
+                active_limits=active_limits,
+                db_ok=True,
+            )
         except Exception:
             logger.debug("Could not read home counts", exc_info=True)
-            return HomeSummary(configured=configured, campaigns=None,
-                              used_today=None, active_limits=None, db_ok=False)
+            return HomeSummary(
+                configured=configured,
+                campaigns=None,
+                used_today=None,
+                active_limits=None,
+                db_ok=False,
+            )
 
     def _populate(self, summary: HomeSummary) -> None:
         self._status_text = summary.line()

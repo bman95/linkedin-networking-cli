@@ -130,7 +130,7 @@ send path (it sends real invites — validated manually, per the existing conven
 
 ---
 
-## 6. Rewrite `scraping.py` against current LinkedIn markup (or delete it)
+## 6. Rewrite detailed profile scraping against current LinkedIn markup
 
 **Why.** Every selector in `scraping.py` keys off pre-SDUI classes (`.pv-entity__*`,
 `.pv-top-card__*`, …) that LinkedIn replaced. `extract_detailed_profile` almost
@@ -138,20 +138,18 @@ certainly returns empty fields silently today, with no evidence bundle (unlike t
 fail-loud search path). The 2026-07-06 pass fixed the `get_open_to_work_status`
 false-positive but left the stale selectors — they can't be fixed without live DOM.
 
-**Approach.** Either (preferred) fold profile extraction into the Voyager approach
-(§2), or re-derive the selectors from current markup and route them through the
-central `selectors.py` registry so drift fails loud with evidence. If detailed
-extraction isn't actually used, delete the module.
+**Approach.** If this product capability returns, fold profile extraction into
+the Voyager approach (§2), or re-derive selectors from current markup and route
+them through the central `selectors.py` registry so drift fails loud with
+evidence.
 
 **Risk.** Low–medium. **Prerequisite.** Live profile DOM (or a decision to drop the
 feature).
 
-**Update (issue #44, 2026-07-09).** The TUI's `ExtractProfilesScreen` and its nav
-entry/palette command were removed — it burned detection-visible profile visits
-against selectors that already return empty fields silently, and discarded the
-results besides. The classic CLI's `extract_profile_data` flow is untouched, and
-`extract_detailed_profile` itself is untouched pending the decision above (fold
-into Voyager, or delete). The TUI entry can come back once this section resolves.
+**Resolved (2026-07-17).** The unused `extract_detailed_profile` method and its
+stale pre-SDUI scraping helpers were deleted. `scraping.py` now contains only the
+contact-information enrichment used by the acceptance checker. Detailed profile
+extraction can return only as a newly specified, current-markup capability.
 
 ---
 

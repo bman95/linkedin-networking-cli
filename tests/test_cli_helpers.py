@@ -7,6 +7,7 @@ interactive terminal, a database, or a browser. The logic lives in
 entry point.
 """
 
+import stat
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -17,8 +18,10 @@ from cli.helpers import (
     contacts_csv_filename,
     csv_value,
     effective_daily_limit,
+    map_search_and_connect_result,
     mask_api_key,
     mask_email,
+    write_contacts_csv,
 )
 
 
@@ -60,6 +63,24 @@ class TestCsvValue:
     def test_other_values_stringified(self):
         assert csv_value(42) == "42"
         assert csv_value("sent") == "sent"
+
+    @pytest.mark.parametrize("payload", ["=1+1", "+cmd", "-2+3", "@SUM(A1:A2)", "  =1+1", "\tcmd"])
+    def test_formula_like_strings_are_neutralized(self, payload):
+        assert csv_value(payload) == f"'{payload}"
+
+    @pytest.mark.parametrize("value", [42, -7, 3.5])
+    def test_numeric_values_are_not_formula_escaped(self, value):
+        assert csv_value(value) == str(value)
+
+    def test_export_file_is_owner_only(self, tmp_path):
+        output = tmp_path / "contacts.csv"
+        write_contacts_csv(
+            output,
+            [{"name": '=HYPERLINK("https://example.com")'}],
+        )
+
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
+        assert "'=HYPERLINK" in output.read_text(encoding="utf-8")
 
 
 @pytest.mark.unit
@@ -115,3 +136,24 @@ class TestEffectiveDailyLimit:
         assert LinkedInAutomation._effective_daily_limit(
             campaign, settings
         ) == effective_daily_limit(stored, 20)
+
+
+@pytest.mark.unit
+class TestConnectResultMapping:
+    def test_all_failed_is_failed(self):
+        mapped = map_search_and_connect_result(
+            {"scanned": 5, "sent": 0, "possibly_sent": 0, "failed": 5}
+        )
+        assert mapped["status"] == "failed"
+
+    def test_mixed_success_and_failure_is_partial_success(self):
+        mapped = map_search_and_connect_result(
+            {"scanned": 5, "sent": 1, "possibly_sent": 0, "failed": 4}
+        )
+        assert mapped["status"] == "partial_success"
+
+    def test_clean_scan_without_send_remains_success(self):
+        mapped = map_search_and_connect_result(
+            {"scanned": 5, "sent": 0, "failed": 0, "existing": 5}
+        )
+        assert mapped["status"] == "success"

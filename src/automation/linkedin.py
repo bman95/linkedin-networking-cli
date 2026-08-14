@@ -9,12 +9,12 @@ import time
 import unicodedata
 import urllib.parse
 import uuid
-from collections import namedtuple
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil
 from playwright.async_api import (
@@ -65,6 +65,7 @@ from exceptions import (
     SelectorNotFoundException,
     UnexpectedLandingException,
 )
+from utils.linkedin_identity import canonicalize_profile_url
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -84,8 +85,9 @@ logger = get_logger(__name__)
 # delivered, so we assume sent on ambiguity — the reserved daily slot is KEPT
 # (no cap drift) and the contact is recorded non-retryable (no re-contact),
 # rather than released and marked a plain retryable ``failed``.
-ConnectResult = namedtuple("ConnectResult", ["outcome", "total_today"])
-ConnectResult.__new__.__defaults__ = (None,)
+class ConnectResult(NamedTuple):
+    outcome: str
+    total_today: int | None = None
 
 
 # Passive automation hardening: drop the two most obvious "this is a bot"
@@ -98,9 +100,7 @@ ConnectResult.__new__.__defaults__ = (None,)
 AUTOMATION_LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
 # 2. Belt-and-braces: mask navigator.webdriver before any page script runs,
 #    in case the flag is still readable on a given Chrome build.
-WEBDRIVER_MASK_SCRIPT = (
-    "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
-)
+WEBDRIVER_MASK_SCRIPT = "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
 
 
 # Chrome's single-instance lock artifacts inside a persistent profile. On
@@ -276,9 +276,58 @@ _PROCESS_LOCK_TOKENS: set[str] = set()
 # succeeds a beat before the registry .add(), letting a sibling classify the
 # brand-new live lock as a dead-predecessor leftover and unlink it; (b) a
 # releaser's read-check-unlink can straddle a sibling's stale-clear+re-claim
-# and delete the sibling's fresh lock. Cross-PROCESS exclusivity is the
-# os.link claim's job; this mutex only closes the same-process windows.
-_PROCESS_LOCK_MUTEX = threading.Lock()
+# and delete the sibling's fresh lock. The short-lived OS guard below closes
+# the cross-process version of those windows; this mutex remains necessary
+# because OS file locks can be process-scoped rather than thread-scoped.
+_PROCESS_LOCK_MUTEX = threading.RLock()
+
+
+@contextmanager
+def _profile_claim_guard(lock_path: Path):
+    """Serialize owner-record claim and cleanup across application processes.
+
+    ``browser_profile.lock`` remains the durable, long-lived owner record. The
+    adjacent guard is held only during its read/check/mutate sequence, closing
+    the filesystem's lack of an atomic compare-and-unlink operation. The OS
+    releases this guard automatically if a claimant crashes.
+    """
+    guard_path = lock_path.with_name(f"{lock_path.name}.guard")
+    descriptor = os.open(guard_path, os.O_RDWR | os.O_CREAT, 0o600)
+    locked = False
+    try:
+        os.chmod(guard_path, 0o600)
+        if os.name == "nt":  # pragma: no cover - Windows-only
+            import msvcrt
+
+            if os.fstat(descriptor).st_size == 0:
+                os.write(descriptor, b"\0")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            windows_locking = msvcrt.locking  # type: ignore[attr-defined]
+            lock_mode = msvcrt.LK_LOCK  # type: ignore[attr-defined]
+            windows_locking(descriptor, lock_mode, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        locked = True
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":  # pragma: no cover - Windows-only
+                    import msvcrt
+
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    windows_locking = msvcrt.locking  # type: ignore[attr-defined]
+                    unlock_mode = msvcrt.LK_UNLCK  # type: ignore[attr-defined]
+                    windows_locking(descriptor, unlock_mode, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError as exc:
+                logger.debug("Could not unlock profile claim guard %s: %s", guard_path, exc)
+        os.close(descriptor)
 
 
 def _classify_existing_lock(
@@ -324,7 +373,7 @@ def _classify_existing_lock(
     return "stale", existing
 
 
-def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
+def _acquire_profile_lock_unserialized(user_data_dir: str, token: str) -> Path:
     """Claim the cross-process lock on ``user_data_dir``'s persistent profile.
 
     Acquisition is atomic: the full ``pid:token`` payload is written to a
@@ -336,9 +385,8 @@ def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
     judges it malformed/stale, and unlinks a live claim; a read-check-write
     ``os.replace`` — the previous implementation — was outright racy.) On a
     filesystem without hard-link support (``os.link`` raising a non-EEXIST
-    ``OSError``) the claim degrades, with a warning, to the best that
-    filesystem offers: the same holder checks followed by a non-atomic
-    ``os.replace`` — the pre-atomic behavior, rather than an opaque crash.
+    ``OSError``), the outer OS guard makes the holder-check + ``os.replace``
+    fallback safe between cooperating application processes.
 
     ``token`` identifies the calling ``LinkedInAutomation`` *instance*, not
     just its OS process. A lock is only ever treated as "already ours" when
@@ -371,26 +419,14 @@ def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
                 try:
                     os.link(tmp_path, lock_path)
                 except FileExistsError:
-                    verdict, existing = _classify_existing_lock(
-                        lock_path, user_data_dir, token
-                    )
+                    verdict, existing = _classify_existing_lock(lock_path, user_data_dir, token)
                     if verdict == "own":
                         _PROCESS_LOCK_TOKENS.add(token)
                         return lock_path
-                    # Stale — safe to clear. Retry the atomic claim rather
-                    # than assuming we can just overwrite it: another caller
-                    # may win the race in between. Re-verify the content
-                    # right before the unlink so a fresh claim written since
-                    # the read above is not deleted. Known residual: the
-                    # filesystem offers no compare-and-unlink, so a window of
-                    # a few instructions remains between this re-read and the
-                    # unlink in which a concurrent PROCESS's brand-new lock
-                    # could still be swept away (same-process claimants are
-                    # excluded by the mutex). Accepted risk: it requires two
-                    # processes to independently judge the SAME stale lock
-                    # within microseconds of each other; the alternative
-                    # (flock-serializing cleanup) is POSIX-only machinery
-                    # this narrow case does not justify.
+                    # Stale — safe to clear. The outer OS guard excludes other
+                    # application processes from this read/check/unlink
+                    # sequence; re-read still defends against a non-cooperating
+                    # external writer.
                     if _read_lock(lock_path) != existing:
                         continue  # content changed under us — re-evaluate
                     try:
@@ -404,20 +440,16 @@ def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
                     continue
                 except OSError as exc:
                     # Hard links unsupported here (exFAT/FAT, some network/9p
-                    # mounts). Degrade to the strongest claim this filesystem
-                    # offers — holder checks then a non-atomic os.replace
-                    # (the pre-atomic behavior) — instead of crashing
-                    # opaquely.
+                    # mounts). The outer OS guard serializes cooperating
+                    # claimants, so holder checks followed by os.replace remain
+                    # exclusive instead of reverting to a race.
                     logger.warning(
                         "Atomic hard-link lock claim failed on %s (%s); "
-                        "falling back to a non-atomic claim for this "
-                        "filesystem",
+                        "falling back to an OS-guarded replacement claim",
                         lock_path,
                         exc,
                     )
-                    verdict, _ = _classify_existing_lock(
-                        lock_path, user_data_dir, token
-                    )
+                    verdict, _ = _classify_existing_lock(lock_path, user_data_dir, token)
                     if verdict == "own":
                         _PROCESS_LOCK_TOKENS.add(token)
                         return lock_path
@@ -440,7 +472,15 @@ def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
             logger.debug("Could not remove lock temp file %s: %s", tmp_path, exc)
 
 
-def release_profile_lock(user_data_dir: str, token: str) -> None:
+def acquire_profile_lock(user_data_dir: str, token: str) -> Path:
+    """Claim a profile while serializing stale cleanup across app processes."""
+    lock_path = _profile_lock_path(user_data_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _PROCESS_LOCK_MUTEX, _profile_claim_guard(lock_path):
+        return _acquire_profile_lock_unserialized(user_data_dir, token)
+
+
+def _release_profile_lock_unserialized(user_data_dir: str, token: str) -> None:
     """Release our profile lock, only if it still names our own PID AND token.
 
     Best-effort and never raises: called from ``close_browser``'s teardown,
@@ -468,10 +508,23 @@ def release_profile_lock(user_data_dir: str, token: str) -> None:
                 try:
                     lock_path.unlink(missing_ok=True)
                 except OSError as exc:
-                    logger.debug(
-                        "Could not remove profile lock %s: %s", lock_path, exc
-                    )
+                    logger.debug("Could not remove profile lock %s: %s", lock_path, exc)
         finally:
+            _PROCESS_LOCK_TOKENS.discard(token)
+
+
+def release_profile_lock(user_data_dir: str, token: str) -> None:
+    """Release our owner record under the same cross-process claim guard."""
+    lock_path = _profile_lock_path(user_data_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with _PROCESS_LOCK_MUTEX, _profile_claim_guard(lock_path):
+            _release_profile_lock_unserialized(user_data_dir, token)
+    except OSError as exc:
+        # Teardown is deliberately best-effort. Keeping a live-PID owner record
+        # is safer than deleting it without the serialization guarantee.
+        logger.warning("Could not guard profile lock release at %s: %s", lock_path, exc)
+        with _PROCESS_LOCK_MUTEX:
             _PROCESS_LOCK_TOKENS.discard(token)
 
 
@@ -495,10 +548,18 @@ class LinkedInAutomation:
 
     # Action labels (EN + ES) dropped from a result card's visible text lines so
     # the headline/location land on the right lines when parsing a card.
-    _CARD_ACTION_WORDS = frozenset({
-        "conectar", "connect", "seguir", "follow",
-        "mensaje", "message", "pendiente", "pending",
-    })
+    _CARD_ACTION_WORDS = frozenset(
+        {
+            "conectar",
+            "connect",
+            "seguir",
+            "follow",
+            "mensaje",
+            "message",
+            "pendiente",
+            "pending",
+        }
+    )
 
     def __init__(self, db_manager: DatabaseManager, settings: AppSettings):
         self.db_manager = db_manager
@@ -578,7 +639,7 @@ class LinkedInAutomation:
             return False
         return landed_on_challenge(str(url)) is not None
 
-    async def _refresh_context(self) -> Page:
+    async def _refresh_context(self) -> Page | None:
         """Close and reopen the browser context, keeping the persistent profile.
 
         Recovery primitive for the resilient-navigation layer (issue #17): when
@@ -621,9 +682,7 @@ class LinkedInAutomation:
         locked_user_data_dir = self._locked_user_data_dir
         self._locked_user_data_dir = None
         if locked_user_data_dir is not None:
-            logger.debug(
-                "Holding profile lock on %s across close+relaunch", locked_user_data_dir
-            )
+            logger.debug("Holding profile lock on %s across close+relaunch", locked_user_data_dir)
         await self.close_browser()
         # Drop any partial handles so start_browser launches from scratch rather
         # than reusing a half-dead context.
@@ -655,7 +714,10 @@ class LinkedInAutomation:
         stays page-agnostic (it receives a zero-arg async callable returning the
         fresh page) without importing the automation engine.
         """
-        return await self._refresh_context()
+        page = await self._refresh_context()
+        if page is None:
+            raise LinkedInAutomationError("Browser refresh completed without a page")
+        return page
 
     def _nav_kwargs(self) -> dict[str, Any]:
         """Resilient-navigation kwargs shared by every ``navigate_guarded`` call.
@@ -694,7 +756,7 @@ class LinkedInAutomation:
             self._mark_session_compromised()
         await self.close_browser()
 
-    async def start_browser(self):
+    async def start_browser(self) -> None:
         """Initialize the browser, releasing the profile lock if this fails.
 
         Delegates to :meth:`_start_browser_unlocked` for the actual launch
@@ -717,9 +779,21 @@ class LinkedInAutomation:
             if self._locked_user_data_dir is not None:
                 release_profile_lock(self._locked_user_data_dir, self._lock_token)
                 self._locked_user_data_dir = None
+            if self.playwright is not None:
+                try:
+                    await asyncio.wait_for(
+                        self.playwright.stop(), timeout=self._CLOSE_STEP_TIMEOUT_S
+                    )
+                except Exception as stop_error:
+                    logger.debug(
+                        "Could not stop Playwright after browser startup failed: %s",
+                        stop_error,
+                    )
+                finally:
+                    self.playwright = None
             raise
 
-    async def _start_browser_unlocked(self):
+    async def _start_browser_unlocked(self) -> None:
         """Initialize Playwright browser with enhanced session management.
 
         Session persistence relies on two complementary mechanisms, chosen by
@@ -788,6 +862,12 @@ class LinkedInAutomation:
             self._restrict_permissions(user_data_path, 0o700)
             self._restrict_permissions(user_data_path.parent, 0o700)
 
+            # Every launch mode shares this LinkedIn account, contact book and
+            # session state. Transient Chromium therefore needs the same
+            # cross-process exclusion as a persistent Chrome profile.
+            acquire_profile_lock(user_data_dir, self._lock_token)
+            self._locked_user_data_dir = user_data_dir
+
             # Check if profile directory exists
             if user_data_path.exists():
                 logger.info(f"Profile directory found: {user_data_path}")
@@ -805,25 +885,13 @@ class LinkedInAutomation:
             logger.info("Launching default Playwright Chromium browser")
 
         use_persistent = bool(
-            browser_executable
-            or (browser_channel and browser_channel.lower() == "chrome")
+            browser_executable or (browser_channel and browser_channel.lower() == "chrome")
         )
 
         if use_persistent and user_data_dir:
             persistent_kwargs = launch_kwargs.copy()
             persistent_kwargs.update(context_options)
             logger.info("Using persistent context with user data dir %s", user_data_dir)
-            # Claim the cross-process profile lock BEFORE force_close_chrome:
-            # a live PID in the lock means another of our own processes (the
-            # TUI, a cron linkedin-run) legitimately owns this profile right
-            # now, and force_close_chrome killing its Chrome would corrupt
-            # that run. A stale (dead-PID) lock is cleaned up and claimed;
-            # only a live owner raises. Not caught below — a busy profile
-            # must abort start_browser, not silently fall back to a
-            # transient (session.json) launch that would let a second run
-            # proceed against the same account concurrently.
-            acquire_profile_lock(user_data_dir, self._lock_token)
-            self._locked_user_data_dir = user_data_dir
             # Free the profile before launching: kill any Chrome still holding it
             # (now known to be an orphan, not a locked-in live owner) and (on
             # POSIX) drop stale single-instance locks, so the launch below
@@ -852,13 +920,9 @@ class LinkedInAutomation:
                     try:
                         await self.page.reload(wait_until="domcontentloaded")
                     except Exception as reload_error:
-                        logger.debug(
-                            "Could not reload reused persistent page: %s", reload_error
-                        )
+                        logger.debug("Could not reload reused persistent page: %s", reload_error)
             except Exception:
-                logger.exception(
-                    "Failed persistent context, falling back to transient browser…"
-                )
+                logger.exception("Failed persistent context, falling back to transient browser…")
                 # Close the half-built context (if any) so the partial Chrome
                 # instance is not leaked, then discard it so the transient
                 # fallback below engages and registers the mask on a fresh
@@ -959,6 +1023,40 @@ class LinkedInAutomation:
     # look, not to keep silently failing every profile.
     _MODAL_NOT_FOUND_ABORT_THRESHOLD = 5
 
+    # Contact statuses a later run is allowed to re-examine. Everything else is
+    # skipped on sight: a confirmed/ambiguous send, a discovered ``pending``
+    # invite, the terminal ``accepted``/``declined`` outcomes, the #39 pre-send
+    # ``reserved`` marker, and ``failed`` (the walls no re-visit can change —
+    # follow-only, already-connected/restricted, email-required).
+    #
+    # ``found`` is the documented retryable bucket (see ContactStatus): a
+    # reservation downgraded back after an aborted attempt (#39), an invitation
+    # modal that never rendered, an invite blocked by LinkedIn's 3-week
+    # post-withdrawal cooldown. All three are transient, and both de-dup sites
+    # used to skip **any** existing row regardless of status — which silently
+    # disabled the #39 retry path and made every soft failure permanent.
+    _RETRYABLE_CONTACT_STATUSES = frozenset({ContactStatus.FOUND.value})
+
+    def _profile_is_retryable(self, profile_url: str) -> bool:
+        """True when no row for this profile blocks a fresh contact attempt.
+
+        Uniqueness is ``(campaign_id, profile_url)``, so the SAME person can hold
+        one row per campaign. The verdict must therefore consider **every** row
+        for the URL, not one arbitrary row: a campaign that already invited this
+        person and another that only ever filed a retryable ``found`` marker
+        would otherwise let an unordered ``.first()`` return the ``found`` row and
+        re-invite someone who already has an invitation out. ``protect_finalized``
+        cannot catch that either — its guard is scoped to the current campaign's
+        row. Absent rows mean an untouched profile, which is trivially contactable.
+        """
+        from sqlmodel import col, select
+
+        with self.db_manager.get_session() as session:
+            statuses = session.exec(
+                select(col(Contact.status)).where(Contact.profile_url == profile_url)
+            ).all()
+        return all(s in self._RETRYABLE_CONTACT_STATUSES for s in statuses)
+
     async def _close_step(self, awaitable, what: str):
         """Run one teardown step, bounded and best-effort (never raises).
 
@@ -1035,6 +1133,8 @@ class LinkedInAutomation:
 
     async def login(self, progress_callback: Callable | None = None) -> bool:
         """Login to LinkedIn with enhanced session detection"""
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         try:
             if progress_callback:
                 progress_callback("Checking LinkedIn session...")
@@ -1043,7 +1143,9 @@ class LinkedInAutomation:
             # A bounce to a /login wall here is the *expected* "need to
             # authenticate" path, so this probe uses a bare goto (not
             # navigate_guarded, which would raise on the login bounce).
-            await self.page.goto(f"{self.BASE_URL}/feed", timeout=30_000, wait_until="domcontentloaded")
+            await self.page.goto(
+                f"{self.BASE_URL}/feed", timeout=30_000, wait_until="domcontentloaded"
+            )
             # Give a moment for redirect to happen if not logged in
             await self.page.wait_for_timeout(2000)
 
@@ -1097,9 +1199,7 @@ class LinkedInAutomation:
             # proceed with authentication.
             if progress_callback:
                 if checkpoint_in_progress:
-                    progress_callback(
-                        "Login verification in progress, awaiting confirmation..."
-                    )
+                    progress_callback("Login verification in progress, awaiting confirmation...")
                 else:
                     progress_callback("Not logged in, proceeding with login...")
 
@@ -1123,6 +1223,7 @@ class LinkedInAutomation:
                 if progress_callback:
                     progress_callback("Login completed successfully!")
                 try:
+                    assert self.context is not None
                     await self._write_session_state(self.context)
                     logger.info("Session state saved successfully")
                 except Exception as save_error:
@@ -1135,8 +1236,11 @@ class LinkedInAutomation:
 
             # Check for CAPTCHA on login page
             from .interactions import detect_captcha
+
             if await detect_captcha(self.page):
-                raise CaptchaDetectedException("CAPTCHA challenge detected on login page - manual verification required")
+                raise CaptchaDetectedException(
+                    "CAPTCHA challenge detected on login page - manual verification required"
+                )
 
             # Handle login with or without stored credentials
             email = self.settings.linkedin_email
@@ -1175,7 +1279,9 @@ class LinkedInAutomation:
 
                 # Check for CAPTCHA after login submission
                 if await detect_captcha(self.page):
-                    raise CaptchaDetectedException("CAPTCHA challenge detected after login submission")
+                    raise CaptchaDetectedException(
+                        "CAPTCHA challenge detected after login submission"
+                    )
 
                 # Wait for login success (2FA may add a checkpoint step)
                 if progress_callback:
@@ -1222,6 +1328,7 @@ class LinkedInAutomation:
 
             # Save session state
             try:
+                assert self.context is not None
                 await self._write_session_state(self.context)
                 logger.info("Session state saved successfully")
             except Exception as save_error:
@@ -1273,7 +1380,10 @@ class LinkedInAutomation:
         if not self.is_authenticated:
             raise NotAuthenticatedException("Not authenticated. Please login first.")
 
-        profiles = []
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
+
+        profiles: list[LinkedInProfile] = []
         # New run boundary: clear per-run diagnostics state (anomaly rate-limit
         # counter + page-snapshot ring) so a long-lived CLI process neither
         # leaks the counter nor mixes ring-buffer evidence across campaigns.
@@ -1363,9 +1473,7 @@ class LinkedInAutomation:
                 if not walked_any:
                     progress_callback("Search complete! Found 0 profiles (no results)")
                 else:
-                    progress_callback(
-                        f"Search complete! Found {len(profiles)} profiles"
-                    )
+                    progress_callback(f"Search complete! Found {len(profiles)} profiles")
 
             return profiles
 
@@ -1476,7 +1584,7 @@ class LinkedInAutomation:
                 selector_exc = SelectorNotFoundException(
                     "Profile elements not found on search results page",
                     selector=sel.SEARCH_RESULT_CARDS.css,
-                    timeout=10000
+                    timeout=10000,
                 )
                 try:
                     selector_exc.evidence = await capture_error_context(
@@ -1487,8 +1595,7 @@ class LinkedInAutomation:
                     )
                 except Exception as capture_exc:  # pragma: no cover - defensive
                     logger.error(
-                        "Evidence capture failed for "
-                        "search_results_selector_missing: %s",
+                        "Evidence capture failed for search_results_selector_missing: %s",
                         capture_exc,
                     )
                 raise selector_exc  # noqa: B904 — re-raise the original; capture error already logged
@@ -1505,7 +1612,7 @@ class LinkedInAutomation:
 
             # Check for next page. Absence is the normal end-of-results signal, so
             # this is a non-required locate (no fail-loud); the registry handles
-            # the EN/ES aria-label → SDUI text fallback ordering and warns if it
+            # the data-testid anchor → ES/EN text fallback ordering and warns if it
             # drifts off the primary.
             next_button = await sel.PAGINATION_NEXT.locate(self.page)
             if next_button and not await next_button.is_disabled():
@@ -1524,7 +1631,7 @@ class LinkedInAutomation:
         progress_callback: Callable | None = None,
         max_sends: int | None = None,
         stop_event: Any | None = None,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         """Search and connect from the result cards in a single pass.
 
         The card-first path for issue #25: walk the people-search results **once**
@@ -1568,6 +1675,9 @@ class LinkedInAutomation:
         """
         if not self.is_authenticated:
             raise NotAuthenticatedException("Not authenticated. Please login first.")
+        if campaign.id is None:
+            raise ValueError("Campaign must be persisted before automation")
+        campaign_id = campaign.id
 
         from .interactions import detect_captcha
 
@@ -1608,8 +1718,7 @@ class LinkedInAutomation:
                     logger.warning("CAPTCHA detected on search results; stopping")
                     if progress_callback:
                         progress_callback(
-                            "⚠️ CAPTCHA detected — stopping automation to protect "
-                            "the account"
+                            "⚠️ CAPTCHA detected — stopping automation to protect the account"
                         )
                     self._mark_session_compromised()
                     stopped_reason = "captcha"
@@ -1645,27 +1754,23 @@ class LinkedInAutomation:
                         scan_done = stop_all = True
                         break
 
-                    # Skip targets already in the contact book (any prior run).
-                    with self.db_manager.get_session() as session:
-                        from sqlmodel import select
-
-                        existing_contact = session.exec(
-                            select(Contact).where(Contact.profile_url == url)
-                        ).first()
-                    if existing_contact:
+                    # Skip targets already settled in the contact book by any prior
+                    # run — but let the retryable ones through (see
+                    # _profile_is_retryable / _RETRYABLE_CONTACT_STATUSES).
+                    if not self._profile_is_retryable(url):
                         existing_count += 1
                         continue
 
                     try:
-                        connect_button, control_kind = (
-                            await self._find_card_connect_control(card)
-                        )
+                        connect_button, control_kind = await self._find_card_connect_control(card)
                     except Exception as e:
                         # A detached/wedged card read shouldn't kill the run; defer
                         # this one to the resilient profile-page path.
                         logger.warning(
                             "Card connect-control read failed for %s; deferring to "
-                            "profile path: %s", profile.name, e,
+                            "profile path: %s",
+                            profile.name,
+                            e,
                         )
                         fallback_profiles.append(profile)
                         continue
@@ -1679,16 +1784,19 @@ class LinkedInAutomation:
                         # plain insert raise if a concurrent same-profile run
                         # already wrote a row; protect_finalized so this never
                         # clobbers that run's confirmed send.
-                        self.db_manager.upsert_contact({
-                            "campaign_id": campaign.id,
-                            "name": profile.name,
-                            "profile_url": url,
-                            "headline": profile.headline,
-                            "location": profile.location,
-                            "company": profile.company,
-                            "status": ContactStatus.PENDING.value,
-                            "notes": "Already sent (found Pending button on card)",
-                        }, protect_finalized=True)
+                        self.db_manager.upsert_contact(
+                            {
+                                "campaign_id": campaign.id,
+                                "name": profile.name,
+                                "profile_url": url,
+                                "headline": profile.headline,
+                                "location": profile.location,
+                                "company": profile.company,
+                                "status": ContactStatus.PENDING.value,
+                                "notes": "Already sent (found Pending button on card)",
+                            },
+                            protect_finalized=True,
+                        )
                         existing_count += 1
                         if progress_callback:
                             progress_callback(f"⚠️ Already pending for {profile.name}")
@@ -1714,8 +1822,9 @@ class LinkedInAutomation:
                         )
                     except (CaptchaDetectedException, NotAuthenticatedException) as challenge:
                         logger.warning(
-                            "Challenge/login wall during card connect for %s; "
-                            "stopping: %s", profile.name, challenge,
+                            "Challenge/login wall during card connect for %s; stopping: %s",
+                            profile.name,
+                            challenge,
                         )
                         if progress_callback:
                             progress_callback(
@@ -1739,7 +1848,8 @@ class LinkedInAutomation:
                         # single-pass design trades that for not pre-scanning.
                         logger.warning(
                             "Card-connect watchdog fired for %s; deferring it to the "
-                            "profile path and ending the card pass", profile.name,
+                            "profile path and ending the card pass",
+                            profile.name,
                         )
                         fallback_profiles.append(profile)
                         scan_done = True
@@ -1752,7 +1862,8 @@ class LinkedInAutomation:
                             except Exception as refresh_exc:
                                 logger.error(
                                     "Browser refresh after crash-shaped card-connect "
-                                    "failure failed: %s", refresh_exc,
+                                    "failure failed: %s",
+                                    refresh_exc,
                                 )
                         # Page state uncertain after a crash/refresh; defer this card
                         # to the profile path and end the walk.
@@ -1813,10 +1924,7 @@ class LinkedInAutomation:
                     failed_count += 1
                     if result.outcome == "modal_not_found":
                         consecutive_modal_not_found += 1
-                        if (
-                            consecutive_modal_not_found
-                            >= self._MODAL_NOT_FOUND_ABORT_THRESHOLD
-                        ):
+                        if consecutive_modal_not_found >= self._MODAL_NOT_FOUND_ABORT_THRESHOLD:
                             modal_not_found_exhausted = True
                             scan_done = stop_all = True
                             break
@@ -1833,9 +1941,7 @@ class LinkedInAutomation:
             # budget (None = uncapped, mirroring this pass). An exactly-spent
             # budget skips the fallback outright — nothing could be sent.
             remaining_sends = (
-                max_sends - (sent_count + possibly_sent_count)
-                if max_sends is not None
-                else None
+                max_sends - (sent_count + possibly_sent_count) if max_sends is not None else None
             )
             if (
                 not stop_all
@@ -1866,7 +1972,7 @@ class LinkedInAutomation:
                 existing_count += fb["existing"]
                 stopped_reason = stopped_reason or fb.get("stopped_reason")
 
-            self.db_manager.update_campaign_stats(campaign.id)
+            self.db_manager.update_campaign_stats(campaign_id)
             if modal_not_found_exhausted:
                 raise self._modal_not_found_abort_error()
             return {
@@ -1895,8 +2001,7 @@ class LinkedInAutomation:
             )
             if progress_callback:
                 progress_callback(
-                    "⚠️ Challenge or wrong landing detected — stopping to protect "
-                    "the account"
+                    "⚠️ Challenge or wrong landing detected — stopping to protect the account"
                 )
             if isinstance(challenge, (CaptchaDetectedException, NotAuthenticatedException)):
                 self._mark_session_compromised()
@@ -1960,9 +2065,7 @@ class LinkedInAutomation:
         the atomic reserve in :meth:`_attempt_connect`.
         """
         if used is None:
-            count = self.db_manager.get_daily_connection_count(
-                date.today().isoformat()
-            )
+            count = self.db_manager.get_daily_connection_count(date.today().isoformat())
             if count < daily_limit:
                 return False
             shown = daily_limit  # historical pre-check copy: "N/N used today"
@@ -1971,9 +2074,7 @@ class LinkedInAutomation:
                 return False
             shown = used
         if progress_callback:
-            progress_callback(
-                f"Daily connection limit reached ({shown}/{daily_limit} used today)"
-            )
+            progress_callback(f"Daily connection limit reached ({shown}/{daily_limit} used today)")
         return True
 
     def _modal_not_found_abort_error(self) -> LinkedInAutomationError:
@@ -2038,8 +2139,11 @@ class LinkedInAutomation:
         ``wait_for_timeout`` semantics; the wall-clock (asyncio) variant never
         touches the page, for waits that must survive a dead/refreshing page.
         """
+        if page_based and self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         if stop_event is None:
             if page_based:
+                assert self.page is not None
                 await self.page.wait_for_timeout(seconds * 1000)
             else:
                 await asyncio.sleep(seconds)
@@ -2051,6 +2155,7 @@ class LinkedInAutomation:
                 return
             slice_s = min(0.5, remaining)
             if page_based:
+                assert self.page is not None
                 await self.page.wait_for_timeout(slice_s * 1000)
             else:
                 await asyncio.sleep(slice_s)
@@ -2063,7 +2168,7 @@ class LinkedInAutomation:
         max_sends: int | None = None,
         stop_event: Any | None = None,
         initial_modal_not_found_streak: int = 0,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         """Send connection requests to profiles.
 
         ``max_sends``, when given, caps the invitations sent this call
@@ -2088,6 +2193,9 @@ class LinkedInAutomation:
 
         if not self.is_authenticated:
             raise NotAuthenticatedException("Not authenticated. Please login first.")
+        if campaign.id is None:
+            raise ValueError("Campaign must be persisted before automation")
+        campaign_id = campaign.id
 
         from .interactions import detect_captcha
 
@@ -2125,7 +2233,7 @@ class LinkedInAutomation:
                     f"Daily connection limit already reached "
                     f"({already_sent_today}/{daily_limit} used today)"
                 )
-            self.db_manager.update_campaign_stats(campaign.id)
+            self.db_manager.update_campaign_stats(campaign_id)
             return {
                 "sent": 0,
                 "possibly_sent": 0,
@@ -2162,21 +2270,11 @@ class LinkedInAutomation:
                     break
 
                 if progress_callback:
-                    progress_callback(
-                        f"Processing {profile.name} ({i + 1}/{len(profiles)})"
-                    )
+                    progress_callback(f"Processing {profile.name} ({i + 1}/{len(profiles)})")
 
-                # Check if contact already exists
-                with self.db_manager.get_session() as session:
-                    from sqlmodel import select
-
-                    existing_contact = session.exec(
-                        select(Contact).where(
-                            Contact.profile_url == profile.profile_url
-                        )
-                    ).first()
-
-                if existing_contact:
+                # Skip a contact already settled by an earlier run; a retryable
+                # one (see _profile_is_retryable) is re-examined.
+                if not self._profile_is_retryable(profile.profile_url):
                     existing_count += 1
                     continue
 
@@ -2224,9 +2322,7 @@ class LinkedInAutomation:
                 await self._throttle_action()
                 captcha_detected, connect_button, control_kind = await run_bounded(
                     _navigate_and_read(),
-                    timeout_s=self.settings.get_navigation_settings()[
-                        "interaction_watchdog_s"
-                    ],
+                    timeout_s=self.settings.get_navigation_settings()["interaction_watchdog_s"],
                     recover=self._recover,
                     label=f"profile:{profile.name}",
                 )
@@ -2258,18 +2354,32 @@ class LinkedInAutomation:
                     # upsert + protect_finalized: the UniqueConstraint (#39) would
                     # make a plain insert raise under a concurrent same-profile
                     # run; never clobber that run's confirmed send.
-                    self.db_manager.upsert_contact(
-                        contact_data, protect_finalized=True
-                    )
+                    self.db_manager.upsert_contact(contact_data, protect_finalized=True)
                     existing_count += 1
                     if progress_callback:
                         progress_callback(f"⚠️ Already pending for {profile.name}")
                     continue
 
                 if control_kind != "connect" or not connect_button:
+                    # Three different facts hide behind "no Connect button":
+                    #   follow_only — the overflow menu was read and offers none
+                    #   unknown     — the menu could not be read; verdict unsafe
+                    #   none        — no invitation control anywhere (connected /
+                    #                 restricted)
+                    follow_only = control_kind == "follow_only"
+                    indeterminate = control_kind == "unknown"
                     logger.info(
-                        f"No 'Connect' button for {profile.name} - already connected, "
-                        "follow-only, or restricted profile"
+                        "No 'Connect' action for %s - %s",
+                        profile.name,
+                        (
+                            "overflow-menu lookup failed; leaving it retryable"
+                            if indeterminate
+                            else (
+                                "follow-only profile (not in the top card or the overflow menu)"
+                                if follow_only
+                                else "already connected or restricted profile"
+                            )
+                        ),
                     )
                     contact_data = {
                         "campaign_id": campaign.id,
@@ -2278,15 +2388,34 @@ class LinkedInAutomation:
                         "headline": profile.headline,
                         "location": profile.location,
                         "company": profile.company,
-                        "status": "found",
-                        "notes": "No connect button available - likely already connected",
+                        # Terminal, NOT ``found``: a profile that offers no Connect
+                        # anywhere cannot be rescued by visiting it again, and
+                        # ``found`` is the retryable bucket a later run re-walks
+                        # (see _RETRYABLE_CONTACT_STATUSES). Filing these as
+                        # retryable would pay a navigation per run, forever, for a
+                        # result that cannot change. An INDETERMINATE lookup is the
+                        # exception: nothing was established about the profile, so
+                        # it stays retryable.
+                        "status": (
+                            ContactStatus.FOUND.value
+                            if indeterminate
+                            else ContactStatus.FAILED.value
+                        ),
+                        "notes": (
+                            "Overflow-menu lookup failed - Connect availability unknown"
+                            if indeterminate
+                            else (
+                                "Follow-only profile - no Connect action in the top card "
+                                "or the overflow menu"
+                                if follow_only
+                                else "No Connect action available - already connected or restricted"
+                            )
+                        ),
                     }
                     # upsert + protect_finalized: avoid a UniqueConstraint (#39)
                     # IntegrityError under a concurrent same-profile run, and
                     # never downgrade that run's confirmed send.
-                    self.db_manager.upsert_contact(
-                        contact_data, protect_finalized=True
-                    )
+                    self.db_manager.upsert_contact(contact_data, protect_finalized=True)
                     failed_count += 1
                     if progress_callback:
                         progress_callback(f"⚠️ No Connect button for {profile.name}")
@@ -2352,10 +2481,7 @@ class LinkedInAutomation:
                 failed_count += 1
                 if result.outcome == "modal_not_found":
                     consecutive_modal_not_found += 1
-                    if (
-                        consecutive_modal_not_found
-                        >= self._MODAL_NOT_FOUND_ABORT_THRESHOLD
-                    ):
+                    if consecutive_modal_not_found >= self._MODAL_NOT_FOUND_ABORT_THRESHOLD:
                         # A bare `break` (not a raise) so it exits the `for`
                         # loop directly without being caught by the `except
                         # Exception` below; the abort is raised once outside
@@ -2383,9 +2509,7 @@ class LinkedInAutomation:
                 # the TUI) never report this run as a clean success — mirrors
                 # the card pass's challenge handler.
                 stopped_reason = (
-                    "captcha"
-                    if isinstance(challenge, CaptchaDetectedException)
-                    else "challenge"
+                    "captcha" if isinstance(challenge, CaptchaDetectedException) else "challenge"
                 )
                 self._mark_session_compromised()
                 break
@@ -2395,8 +2519,7 @@ class LinkedInAutomation:
                 # (self.page rebound via the recover callback), so skip just this
                 # profile and keep processing the rest of the worklist.
                 logger.warning(
-                    "Per-profile interaction watchdog fired for %s; "
-                    "skipping after browser refresh",
+                    "Per-profile interaction watchdog fired for %s; skipping after browser refresh",
                     profile.name,
                 )
                 failed_count += 1
@@ -2418,8 +2541,7 @@ class LinkedInAutomation:
                 # a failed refresh must not mask the original failure handling.
                 if _is_crash_error(e):
                     logger.warning(
-                        "Crash-shaped failure for %s — refreshing browser before "
-                        "continuing",
+                        "Crash-shaped failure for %s — refreshing browser before continuing",
                         profile.name,
                     )
                     try:
@@ -2456,13 +2578,11 @@ class LinkedInAutomation:
                     # the backoff protects the NEXT attempt, which a stop
                     # cancels anyway, and it reaches 300s — a stop landing
                     # mid-backoff must not wait it out (issue #43).
-                    await self._cancellable_delay(
-                        wait_seconds, stop_event, page_based=False
-                    )
+                    await self._cancellable_delay(wait_seconds, stop_event, page_based=False)
                 continue
 
         # Update campaign statistics
-        self.db_manager.update_campaign_stats(campaign.id)
+        self.db_manager.update_campaign_stats(campaign_id)
 
         if modal_not_found_exhausted:
             raise self._modal_not_found_abort_error()
@@ -2472,9 +2592,7 @@ class LinkedInAutomation:
             "possibly_sent": possibly_sent_count,
             "failed": failed_count,
             "existing": existing_count,
-            "total_processed": (
-                sent_count + possibly_sent_count + failed_count + existing_count
-            ),
+            "total_processed": (sent_count + possibly_sent_count + failed_count + existing_count),
             "stopped_reason": stopped_reason,
         }
 
@@ -2506,6 +2624,8 @@ class LinkedInAutomation:
         "limit_reached", "sent", or "possibly_sent". ``total_today`` is set on
         both "sent" and "possibly_sent" (each consumes its reserved slot).
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         today = date.today().isoformat()
         automation_settings = self.settings.get_automation_settings()
         daily_limit = self._effective_daily_limit(campaign, automation_settings)
@@ -2519,8 +2639,7 @@ class LinkedInAutomation:
         if reserved_count is None:
             if progress_callback:
                 progress_callback(
-                    f"Daily connection limit reached "
-                    f"({daily_limit}/{daily_limit} used today)"
+                    f"Daily connection limit reached ({daily_limit}/{daily_limit} used today)"
                 )
             return ConnectResult("day_full")
 
@@ -2555,17 +2674,12 @@ class LinkedInAutomation:
                 await move_to_and_click(self.page, connect_button)
                 await random_wait(self.page, min_ms=2500, max_ms=4000)
 
-                email_present = (
-                    await self.page.query_selector('label[for="email"]')
-                    is not None
-                )
+                email_present = await self.page.query_selector('label[for="email"]') is not None
                 if email_present:
                     return "email_required", False, False
 
                 note_loc = self.page.locator(sel.INVITE_ADD_NOTE.css).first
-                send_no_note_loc = self.page.locator(
-                    sel.INVITE_SEND_NO_NOTE.css
-                ).first
+                send_no_note_loc = self.page.locator(sel.INVITE_SEND_NO_NOTE.css).first
                 send_exact_loc = self.page.locator(sel.INVITE_SEND.css).first
                 blocked_inner = False
                 modal_ready_inner = False
@@ -2588,9 +2702,7 @@ class LinkedInAutomation:
 
             modal_outcome, blocked, modal_ready = await run_bounded(
                 _click_connect_and_await_modal(),
-                timeout_s=self.settings.get_navigation_settings()[
-                    "interaction_watchdog_s"
-                ],
+                timeout_s=self.settings.get_navigation_settings()["interaction_watchdog_s"],
                 recover=self._recover,
                 label=f"invite:{profile.name}",
             )
@@ -2610,9 +2722,7 @@ class LinkedInAutomation:
                 else None
             )
             if email_label:
-                logger.info(
-                    f"Email request modal detected for {profile.name}. Dismissing..."
-                )
+                logger.info(f"Email request modal detected for {profile.name}. Dismissing...")
                 dismiss_btn = await sel.EMAIL_REQUIRED_DISMISS.locate(self.page)
                 if dismiss_btn:
                     await dismiss_btn.click()
@@ -2624,15 +2734,18 @@ class LinkedInAutomation:
                     "headline": profile.headline,
                     "location": profile.location,
                     "company": profile.company,
-                    "status": "found",
+                    # Terminal, not ``found``: LinkedIn gates this profile behind
+                    # knowing the person's email address, which no later run will
+                    # know either. Now that ``found`` rows are re-walked
+                    # (_RETRYABLE_CONTACT_STATUSES), filing this as retryable would
+                    # buy a wasted navigation + Connect click every single run.
+                    "status": ContactStatus.FAILED.value,
                     "notes": "Email required for connection",
                 }
                 # upsert + protect_finalized: avoid a UniqueConstraint (#39)
                 # IntegrityError under a concurrent same-profile run; never
                 # downgrade that run's confirmed send.
-                self.db_manager.upsert_contact(
-                    contact_data, protect_finalized=True
-                )
+                self.db_manager.upsert_contact(contact_data, protect_finalized=True)
                 if progress_callback:
                     progress_callback(f"❌ Email required for {profile.name}")
                 await random_wait(self.page, min_ms=1000, max_ms=2000)
@@ -2644,9 +2757,7 @@ class LinkedInAutomation:
             # they appeared (":text-is" matches the exact label so "Enviar"
             # never collides with "Enviar sin nota" / "Enviar mensaje").
             if blocked:
-                logger.info(
-                    f"Invitation to {profile.name} blocked (recently withdrawn / cooldown)"
-                )
+                logger.info(f"Invitation to {profile.name} blocked (recently withdrawn / cooldown)")
                 contact_data = {
                     "campaign_id": campaign.id,
                     "name": profile.name,
@@ -2660,9 +2771,7 @@ class LinkedInAutomation:
                 # upsert + protect_finalized: avoid a UniqueConstraint (#39)
                 # IntegrityError under a concurrent same-profile run; never
                 # downgrade that run's confirmed send.
-                self.db_manager.upsert_contact(
-                    contact_data, protect_finalized=True
-                )
+                self.db_manager.upsert_contact(contact_data, protect_finalized=True)
                 if progress_callback:
                     progress_callback(f"⚠️ Invitation blocked for {profile.name} (cooldown)")
                 await random_wait(self.page, min_ms=1000, max_ms=2000)
@@ -2683,9 +2792,7 @@ class LinkedInAutomation:
                 # upsert + protect_finalized: avoid a UniqueConstraint (#39)
                 # IntegrityError under a concurrent same-profile run; never
                 # downgrade that run's confirmed send.
-                self.db_manager.upsert_contact(
-                    contact_data, protect_finalized=True
-                )
+                self.db_manager.upsert_contact(contact_data, protect_finalized=True)
                 if progress_callback:
                     progress_callback(f"❌ Invitation modal not found for {profile.name}")
                 await random_wait(self.page, min_ms=1000, max_ms=2000)
@@ -2736,9 +2843,7 @@ class LinkedInAutomation:
             # let TimeoutError propagate (caller skips, finally releases).
             send_target = await run_bounded(
                 _locate_send_control(),
-                timeout_s=self.settings.get_navigation_settings()[
-                    "interaction_watchdog_s"
-                ],
+                timeout_s=self.settings.get_navigation_settings()["interaction_watchdog_s"],
                 recover=self._recover,
                 label=f"send-locate:{profile.name}",
             )
@@ -2775,8 +2880,7 @@ class LinkedInAutomation:
                 "status": "reserved",
                 "reservation_token": reservation_token,
                 "notes": (
-                    "Reserved before Send click (durable skip marker #39); "
-                    "reconciled after send"
+                    "Reserved before Send click (durable skip marker #39); reconciled after send"
                 ),
             }
             try:
@@ -2802,9 +2906,7 @@ class LinkedInAutomation:
                     marker_exc,
                 )
                 if progress_callback:
-                    progress_callback(
-                        f"❌ Skipped {profile.name}: could not persist send marker"
-                    )
+                    progress_callback(f"❌ Skipped {profile.name}: could not persist send marker")
                 return ConnectResult("send_failed")
 
             # A concurrent run on this same profile may have finalized it in the
@@ -2814,19 +2916,17 @@ class LinkedInAutomation:
             # double-contact someone already (possibly) invited — exactly the
             # harm #39 fixes. The durable skip marker already exists, so abort
             # WITHOUT clicking; the finally releases our reserved slot.
-            if marker_row is not None and self.db_manager._is_finalized_contact(
-                marker_row
-            ):
+            if marker_row is not None and self.db_manager._is_finalized_contact(marker_row):
                 logger.info(
                     "Profile %s was finalized (status=%s) by a concurrent run "
                     "before the pre-send marker write; skipping the send to "
                     "avoid a double-contact",
-                    profile.name, marker_row.status,
+                    profile.name,
+                    marker_row.status,
                 )
                 if progress_callback:
                     progress_callback(
-                        f"⚠️ Skipped {profile.name}: already contacted by a "
-                        "concurrent run"
+                        f"⚠️ Skipped {profile.name}: already contacted by a concurrent run"
                     )
                 return ConnectResult("existing")
 
@@ -2844,12 +2944,11 @@ class LinkedInAutomation:
             ):
                 logger.info(
                     "Profile %s is reserved by a concurrent attempt; skipping "
-                    "the send to avoid a double-contact", profile.name,
+                    "the send to avoid a double-contact",
+                    profile.name,
                 )
                 if progress_callback:
-                    progress_callback(
-                        f"⚠️ Skipped {profile.name}: reserved by a concurrent run"
-                    )
+                    progress_callback(f"⚠️ Skipped {profile.name}: reserved by a concurrent run")
                 return ConnectResult("existing")
 
             try:
@@ -2879,9 +2978,7 @@ class LinkedInAutomation:
                     if _is_crash_error(send_error):
                         raise
                     send_click_attempted = False
-                    logger.warning(
-                        f"Send click failed for {profile.name}: {send_error}"
-                    )
+                    logger.warning(f"Send click failed for {profile.name}: {send_error}")
                     # Clean pre-send failure (the click never landed). Downgrade
                     # the durable pre-send marker (#39) from ``reserved`` back to
                     # ``found``: nothing irreversible happened, so the recorded
@@ -2898,9 +2995,7 @@ class LinkedInAutomation:
                         notes="Send button not clickable after clicking Connect",
                     )
                     if progress_callback:
-                        progress_callback(
-                            f"❌ Send button not clickable for {profile.name}"
-                        )
+                        progress_callback(f"❌ Send button not clickable for {profile.name}")
                     await random_wait(self.page, min_ms=1000, max_ms=2000)
                     return ConnectResult("send_failed")
 
@@ -2912,9 +3007,7 @@ class LinkedInAutomation:
                 # the except below), not as a released failure.
                 limit_reached = await run_bounded(
                     self._handle_invitation_limit_modal(profile),
-                    timeout_s=self.settings.get_navigation_settings()[
-                        "interaction_watchdog_s"
-                    ],
+                    timeout_s=self.settings.get_navigation_settings()["interaction_watchdog_s"],
                     recover=self._recover,
                     label=f"send-limit:{profile.name}",
                 )
@@ -2943,7 +3036,8 @@ class LinkedInAutomation:
                     # with the weekly-limit clear below.
                     try:
                         self.db_manager.delete_contacts_by_profile(
-                            campaign.id, profile.profile_url,
+                            campaign.id,
+                            profile.profile_url,
                             reserved_only=True,
                             reservation_token=reservation_token,
                         )
@@ -2951,7 +3045,9 @@ class LinkedInAutomation:
                         logger.error(
                             "Failed to clear pre-send marker for %s after a "
                             "pre-click failure (profile may be skipped next "
-                            "run): %s", profile.name, clear_exc,
+                            "run): %s",
+                            profile.name,
+                            clear_exc,
                         )
                     raise
                 logger.warning(
@@ -2960,9 +3056,7 @@ class LinkedInAutomation:
                     profile.name,
                     tail_error,
                 )
-                if not isinstance(tail_error, asyncio.TimeoutError) and _is_crash_error(
-                    tail_error
-                ):
+                if not isinstance(tail_error, asyncio.TimeoutError) and _is_crash_error(tail_error):
                     try:
                         await self._refresh_context()
                     except Exception as refresh_exc:
@@ -3014,10 +3108,12 @@ class LinkedInAutomation:
                     logger.error(
                         "Failed to reconcile possibly_sent contact for %s "
                         "(slot kept; promoting reserved marker as a fallback): %s",
-                        profile.name, record_exc,
+                        profile.name,
+                        record_exc,
                     )
                     self.db_manager.promote_reserved_to_possibly_sent(
-                        campaign.id, profile.profile_url,
+                        campaign.id,
+                        profile.profile_url,
                         reservation_token=reservation_token,
                     )
                 # Stamp the cooldown timestamp: we are treating this as a real
@@ -3044,14 +3140,17 @@ class LinkedInAutomation:
                 # still-contactable profile) — never a re-contact.
                 try:
                     self.db_manager.delete_contacts_by_profile(
-                        campaign.id, profile.profile_url, reserved_only=True,
+                        campaign.id,
+                        profile.profile_url,
+                        reserved_only=True,
                         reservation_token=reservation_token,
                     )
                 except Exception as clear_exc:
                     logger.error(
                         "Failed to clear pre-send marker for %s after weekly "
                         "limit (profile may be skipped next run): %s",
-                        profile.name, clear_exc,
+                        profile.name,
+                        clear_exc,
                     )
                 if progress_callback:
                     progress_callback("❌ LinkedIn weekly invitation limit reached!")
@@ -3093,10 +3192,12 @@ class LinkedInAutomation:
                 logger.error(
                     "Failed to reconcile sent contact for %s "
                     "(slot kept; promoting reserved marker as a fallback): %s",
-                    profile.name, record_exc,
+                    profile.name,
+                    record_exc,
                 )
                 self.db_manager.promote_reserved_to_possibly_sent(
-                    campaign.id, profile.profile_url,
+                    campaign.id,
+                    profile.profile_url,
                     reservation_token=reservation_token,
                 )
             # Stamp the cooldown timestamp now (only on a real send, not on
@@ -3106,9 +3207,7 @@ class LinkedInAutomation:
 
             if progress_callback:
                 progress_callback(f"✅ Sent connection request to {profile.name}")
-                progress_callback(
-                    f"📊 {total_today}/{daily_limit} used today"
-                )
+                progress_callback(f"📊 {total_today}/{daily_limit} used today")
 
             return ConnectResult("sent", total_today=total_today)
         finally:
@@ -3131,7 +3230,7 @@ class LinkedInAutomation:
             params.append(f"keywords={keywords_encoded}")
 
         # Location - use new geo_urn field, fallback to legacy location field
-        geo_urn = campaign.geo_urn if hasattr(campaign, 'geo_urn') and campaign.geo_urn else None
+        geo_urn = campaign.geo_urn if hasattr(campaign, "geo_urn") and campaign.geo_urn else None
         if not geo_urn and campaign.location:
             # Legacy support: if old location field exists but no geo_urn
             # This shouldn't happen in new campaigns, but keeps backward compatibility
@@ -3152,7 +3251,11 @@ class LinkedInAutomation:
             params.append(f'geoUrn=["{geo_urn}"]')
 
         # Industry - use new industry_ids field (comma-separated), fallback to legacy industry field
-        industry_ids = campaign.industry_ids if hasattr(campaign, 'industry_ids') and campaign.industry_ids else None
+        industry_ids = (
+            campaign.industry_ids
+            if hasattr(campaign, "industry_ids") and campaign.industry_ids
+            else None
+        )
         if not industry_ids and campaign.industry:
             # Legacy support
             industry_ids = campaign.industry
@@ -3164,7 +3267,9 @@ class LinkedInAutomation:
                 params.append(f"industry={formatted}")
 
         # Network - use new network field with default
-        network = campaign.network if hasattr(campaign, 'network') and campaign.network else '["F","S"]'
+        network = (
+            campaign.network if hasattr(campaign, "network") and campaign.network else '["F","S"]'
+        )
         if network:
             network = str(network).strip()
             # Expected shape: ["F"] / ["F","S"] — a bracketed list of short
@@ -3223,6 +3328,8 @@ class LinkedInAutomation:
         Each suggestion is clicked and applied so its geoUrn appears in the
         results URL, then the page is reset for the next suggestion.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         base_url = f"{self.SEARCH_URL}?origin=FACETED_SEARCH"
         results: list[dict[str, str]] = []
         total_options: int | None = None
@@ -3248,9 +3355,7 @@ class LinkedInAutomation:
 
             if total_options is None:
                 total_options = min(await options.count(), max_options)
-                logger.info(
-                    f"Found {total_options} location suggestions for '{query}'"
-                )
+                logger.info(f"Found {total_options} location suggestions for '{query}'")
 
             option = options.nth(index)
             name = (await option.inner_text()).strip().splitlines()[0]
@@ -3274,14 +3379,12 @@ class LinkedInAutomation:
                     lambda url: "geourn" in str(url).lower(), timeout=15000
                 )
             except Exception:
-                logger.warning(
-                    f"No geoUrn in URL after selecting '{name}'; skipping suggestion"
-                )
+                logger.warning(f"No geoUrn in URL after selecting '{name}'; skipping suggestion")
                 index += 1
                 continue
-            geo_param = urllib.parse.parse_qs(
-                urllib.parse.urlparse(self.page.url).query
-            ).get("geoUrn", [""])[0]
+            geo_param = urllib.parse.parse_qs(urllib.parse.urlparse(self.page.url).query).get(
+                "geoUrn", [""]
+            )[0]
             geo_urn = "".join(ch for ch in geo_param if ch.isdigit())
 
             if name and geo_urn:
@@ -3291,9 +3394,7 @@ class LinkedInAutomation:
         return results
 
     @classmethod
-    def _parse_card_profile(
-        cls, href: str, text: str | None
-    ) -> LinkedInProfile | None:
+    def _parse_card_profile(cls, href: str, text: str | None) -> LinkedInProfile | None:
         """Build a :class:`LinkedInProfile` from one card's href + visible text.
 
         Shared by the text-only SDUI extractor (:meth:`_extract_profiles_new_ui`)
@@ -3311,7 +3412,7 @@ class LinkedInAutomation:
         rest = [ln for ln in lines[1:] if ln.lower() not in cls._CARD_ACTION_WORDS]
         return LinkedInProfile(
             name=name,
-            profile_url=href,
+            profile_url=canonicalize_profile_url(href),
             headline=rest[0] if rest else None,
             location=rest[1] if len(rest) > 1 else None,
         )
@@ -3329,6 +3430,8 @@ class LinkedInAutomation:
         Handles detach on navigation, so the caller must use them before the
         page-walk paginates.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         for candidate in sel.SEARCH_RESULT_CARD.candidates:
             handles = await self.page.query_selector_all(candidate)
             if handles:
@@ -3358,9 +3461,7 @@ class LinkedInAutomation:
                 # reads the resolved .href property, _extract_profile_info
                 # prepends BASE_URL). Normalize here too so the fallback goto and
                 # the contact-book dedup compare like for like.
-                href = (await link.get_attribute("href") or "").split("?")[0]
-                if href and not href.startswith("http"):
-                    href = self.BASE_URL + href
+                href = canonicalize_profile_url(await link.get_attribute("href"))
                 if not href or href in seen:
                     continue
                 text = await card.inner_text()
@@ -3382,6 +3483,8 @@ class LinkedInAutomation:
         located via the stable ``SearchResults_FirstResult_people``
         componentkey and parsed from their visible text in one JS pass.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         raw = await self.page.evaluate(
             """
             () => {
@@ -3425,12 +3528,14 @@ class LinkedInAutomation:
             return []
 
         profiles = []
+        seen_urls = set()
         for item in raw:
             profile = self._parse_card_profile(
                 item.get("href", ""), "\n".join(item.get("lines") or [])
             )
-            if profile is not None:
+            if profile is not None and profile.profile_url not in seen_urls:
                 profiles.append(profile)
+                seen_urls.add(profile.profile_url)
         return profiles
 
     @staticmethod
@@ -3474,8 +3579,12 @@ class LinkedInAutomation:
         preserves the previous (more permissive) behavior for aria-label
         shapes the exact pattern doesn't cover.
 
-        Returns ``(handle, kind)`` where kind is 'connect', 'pending' or 'none'.
+        Returns ``(handle, kind)`` where kind is 'connect', 'pending',
+        'follow_only' or 'none'.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
+        page = self.page
         name_norm = self._normalize(profile.name)
         if not name_norm:
             return None, "none"
@@ -3486,17 +3595,13 @@ class LinkedInAutomation:
         # sticky header, prefer the lower one (the top card), which is never
         # overlapped by the floating "Probar Premium" promo.
         async def match(keywords, *, exact: bool) -> Any | None:
-            controls = await self.page.query_selector_all(
-                sel.CONNECT_CONTROL.css
-            )
+            controls = await page.query_selector_all(sel.CONNECT_CONTROL.css)
             best = None
             best_y = -1.0
             for ctrl in controls:
                 aria = self._normalize(await ctrl.get_attribute("aria-label"))
                 name_ok = (
-                    self._name_matches_exactly(name_norm, aria)
-                    if exact
-                    else name_norm in aria
+                    self._name_matches_exactly(name_norm, aria) if exact else name_norm in aria
                 )
                 if name_ok and any(k in aria for k in keywords):
                     try:
@@ -3511,9 +3616,7 @@ class LinkedInAutomation:
             return best
 
         async def match_either_pass(keywords) -> Any | None:
-            return await match(keywords, exact=True) or await match(
-                keywords, exact=False
-            )
+            return await match(keywords, exact=True) or await match(keywords, exact=False)
 
         # Stay at the top of the page so the top-card action (visible in a
         # 1080px viewport) is used, with no sticky header / promo overlapping.
@@ -3532,7 +3635,134 @@ class LinkedInAutomation:
                 return pending, "pending"
             await self.page.wait_for_timeout(1000)
 
+        # Nothing in the visible top card. On a follow-primary profile that is
+        # not the end of the story: Connect is hidden inside the "Más" overflow
+        # menu, where NOTHING above can see it (the menu item carries no
+        # aria-label at all). Open the menu and look there before giving up.
+        menu_connect, menu_inspected = await self._find_connect_in_more_menu()
+        if menu_connect:
+            return menu_connect, "connect"
+
+        if not menu_inspected:
+            # The menu lookup never got to actually read a menu (detached handle,
+            # a click that would not land, a page error). We therefore do NOT know
+            # this profile is unreachable — say so, so the caller records a
+            # retryable outcome instead of burning a possibly-connectable profile
+            # on a transient glitch.
+            return None, "unknown"
+
+        # The menu WAS inspected and holds no Connect. Tell "this profile only
+        # offers Follow" apart from the generic no-control case: the two need
+        # different recorded outcomes, and conflating them is what made every
+        # follow-primary profile look like an "already connected" one.
+        if await match_either_pass(("seguir", "follow")):
+            return None, "follow_only"
         return None, "none"
+
+    async def _find_connect_in_more_menu(self):
+        """Open the top card's overflow menu and return its Connect item, if any.
+
+        The rescue path for follow-primary profiles (issue: candidates showing
+        "Seguir" instead of "Conectar" were never invited). Their top card is
+        [Seguir] [Enviar mensaje] [Más v] and "Conectar" lives only inside the
+        "Más" dropdown as a bare ``<a role="menuitem">Conectar</a>`` — no
+        aria-label, so :meth:`_find_connect_control`'s aria-label + name match
+        structurally cannot find it however long it polls.
+
+        Both elements are identified by **exact normalized visible text**, not by
+        a selector: the label sits in a nested ``<span>``, which Playwright's
+        ``:text-is`` (own immediate text only) cannot see, while ``:has-text``
+        is far too loose to point a click at — "Denunciar/bloquear" is the very
+        next item in this menu. :meth:`_normalize` casefolds and strips accents,
+        so one comparison covers "Más"/"Mas"/"MÁS" and the EN "More".
+
+        The menu is deliberately left OPEN when an item is found: the caller
+        hands the handle straight to :meth:`_attempt_connect`, which clicks it.
+        Everything in between is database work (dedup read, daily-slot
+        reservation), so nothing clicks elsewhere and dismisses the menu. On
+        failure the menu is closed again so it cannot overlay the page for
+        whatever the run does next.
+
+        Returns ``(handle, inspected)``. ``inspected`` is the important half of
+        the answer when ``handle`` is None: True means a menu really was read and
+        genuinely offers no Connect (a terminal fact about the profile), False
+        means the lookup itself fell over — a detached handle, a click that never
+        landed, selector drift — and says nothing about the profile. Collapsing
+        the two would let one transient glitch permanently retire a connectable
+        candidate.
+        """
+        page = self.page
+        if page is None:
+            return None, False
+
+        async def exact_text_match(css: str, wanted: frozenset[str]):
+            """Visible elements from ``css`` whose whole label is in ``wanted``."""
+            out = []
+            for el in await page.query_selector_all(css):
+                try:
+                    if not await el.is_visible():
+                        continue
+                    if self._normalize(await el.inner_text()) in wanted:
+                        out.append(el)
+                except Exception:
+                    continue
+            return out
+
+        try:
+            # Prefer the TOPMOST visible trigger. Unlike _find_connect_control's
+            # pool, this one is scoped to <main>, which already excludes the
+            # scroll-activated sticky header (verified live: the sticky "Más" is
+            # outside main) — so the top card's own trigger is the first one down
+            # the page, and preferring a lower match could only ever reach for an
+            # unrelated section further down.
+            trigger = None
+            best_y = float("inf")
+            for ctrl in await exact_text_match(
+                sel.PROFILE_MORE_ACTIONS.css, frozenset({"mas", "more"})
+            ):
+                try:
+                    box = await ctrl.bounding_box()
+                    y = box["y"] if box else 0.0
+                    if y < best_y:
+                        trigger, best_y = ctrl, y
+                except Exception:
+                    continue
+            if trigger is None:
+                # No overflow menu on this profile at all — a real answer, not a
+                # glitch: there is no second place for Connect to be hiding.
+                return None, True
+
+            # Opening the menu is a real user action, so it goes through the
+            # per-minute action cap like any click.
+            await self._throttle_action()
+            await move_to_and_click(page, trigger)
+
+            # The dropdown mounts a beat after the click (SDUI), so poll.
+            for _ in range(4):
+                items = await exact_text_match(
+                    sel.PROFILE_MENU_ITEM.css, frozenset({"conectar", "connect"})
+                )
+                if items:
+                    logger.info("Found 'Connect' inside the profile's overflow menu")
+                    return items[0], True
+                await page.wait_for_timeout(750)
+
+            # The menu opened and genuinely offers no Connect. Close it so it
+            # stops overlaying the page (the caller still has a Follow check to
+            # run against the top card).
+            await page.keyboard.press("Escape")
+            return None, True
+        except Exception as e:
+            # The lookup itself fell over, so we learned nothing about this
+            # profile. Report it as un-inspected: the caller must not retire a
+            # candidate on the strength of a failed read. Best-effort close, in
+            # case the menu did open before the failure.
+            logger.debug("Overflow-menu Connect lookup failed: %s", e)
+            try:
+                await page.keyboard.press("Escape")
+            except Exception:
+                pass
+            return None, False
 
     async def _find_card_connect_control(self, card) -> tuple:
         """Find the Connect/Pending control INSIDE one search-result card.
@@ -3552,6 +3782,10 @@ class LinkedInAutomation:
 
         Returns ``(handle, kind)`` where kind is 'connect', 'pending' or 'none'.
         """
+
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
+
         async def match(keywords):
             # Re-query each poll: the action controls may not be in the DOM yet on
             # the first pass. A handle can also detach between enumeration and
@@ -3585,6 +3819,8 @@ class LinkedInAutomation:
         Covers LinkedIn's 3-week post-withdrawal cooldown and similar "not
         sent" errors, in Spanish and English.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         try:
             text = await self.page.evaluate(
                 """
@@ -3617,6 +3853,8 @@ class LinkedInAutomation:
         Returns True only when the real weekly limit was hit (caller should
         stop). A "near limit" warning is dismissed and returns False.
         """
+        if self.page is None:
+            raise LinkedInAutomationError("Browser page is not initialized")
         # Resolve via the combined CSS (DOM-order first match), not .locate's
         # candidate-order: the returned handle is the search root for
         # _is_true_limit() and the close-button queries below, so we must get
@@ -3668,12 +3906,7 @@ class LinkedInAutomation:
             if not profile_url:
                 return None
 
-            # Clean up URL (remove query parameters)
-            if "?" in profile_url:
-                profile_url = profile_url.split("?")[0]
-
-            if not profile_url.startswith("http"):
-                profile_url = self.BASE_URL + profile_url
+            profile_url = canonicalize_profile_url(profile_url)
 
             # Extract name - try multiple strategies
             name = None
@@ -3711,7 +3944,26 @@ class LinkedInAutomation:
                     # Headline is usually 1-3 lines of text describing role
                     if text and len(text) > 10 and len(text) < 200 and text != name:
                         # Check if it looks like a headline (contains job-related keywords)
-                        if any(keyword in text.lower() for keyword in ["engineer", "manager", "developer", "designer", "director", "founder", "consultant", "analyst", "specialist", "lead", "senior", "junior", "intern", "at ", "•"]):
+                        if any(
+                            keyword in text.lower()
+                            for keyword in [
+                                "engineer",
+                                "manager",
+                                "developer",
+                                "designer",
+                                "director",
+                                "founder",
+                                "consultant",
+                                "analyst",
+                                "specialist",
+                                "lead",
+                                "senior",
+                                "junior",
+                                "intern",
+                                "at ",
+                                "•",
+                            ]
+                        ):
                             headline = text.strip()
                             break
             except Exception as e:
@@ -3726,7 +3978,20 @@ class LinkedInAutomation:
                     # Location is usually short and might contain city/country names
                     if text and len(text) > 2 and len(text) < 100:
                         # Check if it looks like a location
-                        if any(keyword in text for keyword in [", ", " Area", "United States", "Canada", "UK", "London", "New York", "San Francisco", "Remote"]):
+                        if any(
+                            keyword in text
+                            for keyword in [
+                                ", ",
+                                " Area",
+                                "United States",
+                                "Canada",
+                                "UK",
+                                "London",
+                                "New York",
+                                "San Francisco",
+                                "Remote",
+                            ]
+                        ):
                             location = text.strip()
                             break
             except Exception as e:
@@ -3755,57 +4020,3 @@ class LinkedInAutomation:
         return await smart_connection_checker(
             self, campaign_id, progress_callback, stop_event=stop_event
         )
-
-    async def extract_detailed_profile(
-        self, profile_url: str, progress_callback: Callable | None = None
-    ) -> dict[str, Any]:
-        """Extract comprehensive profile data using enhanced scraping.
-
-        No product caller today. Deliberately retained pending the decision
-        documented in DESIGN-PROPOSALS.md §6 (rewrite ``scraping.py`` against
-        current LinkedIn markup, fold it into a Voyager path, or delete the
-        module) — its pre-SDUI selectors likely return empty fields silently,
-        so do not wire it into a product flow before that decision lands.
-        """
-        from .scraping import collect_public_information, get_contact_info, get_open_to_work_status
-
-        if not self.is_authenticated:
-            raise NotAuthenticatedException("Not authenticated. Please login first.")
-
-        try:
-            if progress_callback:
-                progress_callback("Extracting detailed profile data...")
-
-            await self.page.goto(profile_url, timeout=30000)
-            await self.page.wait_for_timeout(2000)
-
-            # Collect comprehensive profile information
-            profession, location, experience, education = await collect_public_information(self.page)
-
-            # Get contact information
-            contact_info = await get_contact_info(self.page)
-
-            # Check open to work status
-            open_to_work = await get_open_to_work_status(self.page)
-
-            profile_data = {
-                "profile_url": profile_url,
-                "profession": profession,
-                "location": location,
-                "experience": experience,
-                "education": education,
-                "contact_info": contact_info,
-                "open_to_work": open_to_work,
-                "extracted_at": datetime.now(UTC),
-            }
-
-            if progress_callback:
-                progress_callback("✅ Extracted profile data successfully")
-
-            return profile_data
-
-        except Exception as e:
-            logger.error(f"Failed to extract profile data: {str(e)}")
-            if progress_callback:
-                progress_callback(f"❌ Failed to extract profile data: {str(e)}")
-            return {}

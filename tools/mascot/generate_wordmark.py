@@ -13,11 +13,12 @@ home screen uses only the tall variant.)
 Regenerate the baked module with:
     uv run python tools/mascot/generate_wordmark.py
 """
+
 from __future__ import annotations
 
 from pathlib import Path
 
-LIGHT = "4bb4fc"          # brand light blue (same as the mascot highlights)
+LIGHT = "4bb4fc"  # brand light blue (same as the mascot highlights)
 
 # 5px-tall proportional pixel glyphs.
 GLYPHS = {
@@ -137,9 +138,7 @@ def to_tall(rows: list[str]) -> str:
         def flush():
             nonlocal buf
             if buf:
-                parts.append(
-                    f"[#{LIGHT} on #{LIGHT}]{buf}[/]" if run_on else buf
-                )
+                parts.append(f"[#{LIGHT} on #{LIGHT}]{buf}[/]" if run_on else buf)
                 buf = ""
 
         for c in row:

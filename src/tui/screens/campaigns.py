@@ -153,7 +153,7 @@ class CampaignsScreen(BaseScreen):
             status.update(Text(error))
             return
         for campaign in campaigns:
-            campaign_stats = stats.get(campaign.id, {})
+            campaign_stats = stats.get(campaign.id, {}) if campaign.id is not None else {}
             sent = campaign_stats.get("total_sent", 0)
             accepted = campaign_stats.get("total_accepted", 0)
             table.add_row(

@@ -141,7 +141,7 @@ class TestLandedOnChallenge:
         "url",
         [
             "https://www.linkedin.com/company/loginworks",  # contains "login"
-            "https://www.linkedin.com/in/authwall-fan",     # contains "authwall"
+            "https://www.linkedin.com/in/authwall-fan",  # contains "authwall"
             "https://www.linkedin.com/company/uasolutions",  # contains "uas"
         ],
     )
@@ -177,16 +177,11 @@ class TestLandedOnCheckpoint:
 
     def test_segment_boundary_avoids_substring_false_positive(self):
         # Whole-segment match: a path that merely contains "checkpoint" is not one.
-        assert (
-            nav.landed_on_checkpoint("https://www.linkedin.com/in/checkpointer")
-            is False
-        )
+        assert nav.landed_on_checkpoint("https://www.linkedin.com/in/checkpointer") is False
 
     def test_checkpoint_in_query_does_not_trip(self):
         # Path-only match: a /checkpoint in the query string is not a checkpoint.
-        assert (
-            nav.landed_on_checkpoint("https://x/feed?next=/checkpoint/x") is False
-        )
+        assert nav.landed_on_checkpoint("https://x/feed?next=/checkpoint/x") is False
 
 
 @pytest.mark.unit
@@ -201,9 +196,7 @@ class TestDiffRedirect:
 
     def test_requested_param_reset(self):
         # ?start=1000 capped back to ?start=0 is a reset of a param WE requested.
-        drift = nav.diff_redirect(
-            "https://x/search?start=1000", "https://x/search?start=0"
-        )
+        drift = nav.diff_redirect("https://x/search?start=1000", "https://x/search?start=0")
         assert drift[0] == "param_reset"
         assert "start=1000->0" in drift[1]
 
@@ -301,9 +294,7 @@ class TestNavigateGuarded:
 
         page.goto = AsyncMock(side_effect=_bounce)
 
-        with patch(
-            "automation.navigation.capture_error_context", new=AsyncMock()
-        ) as cap:
+        with patch("automation.navigation.capture_error_context", new=AsyncMock()) as cap:
             with pytest.raises(CaptchaDetectedException):
                 await nav.navigate_guarded(
                     page, "https://www.linkedin.com/feed", settle_timeout_ms=0
@@ -391,12 +382,8 @@ class TestNavigateGuarded:
         # A blocking overlay is an anomaly (captured), not a stop: the call
         # returns normally.
         page = _page("https://www.linkedin.com/feed/", overlay_count=1)
-        with patch(
-            "automation.navigation.capture_anomaly_context", new=AsyncMock()
-        ) as anomaly:
-            await nav.navigate_guarded(
-                page, "https://www.linkedin.com/feed", settle_timeout_ms=0
-            )
+        with patch("automation.navigation.capture_anomaly_context", new=AsyncMock()) as anomaly:
+            await nav.navigate_guarded(page, "https://www.linkedin.com/feed", settle_timeout_ms=0)
         anomaly.assert_awaited_once()
         assert anomaly.await_args.args[1] == "unexpected_overlay"
 
@@ -437,9 +424,7 @@ class TestSweepUnexpectedOverlay:
     @pytest.mark.asyncio
     async def test_no_overlay_returns_false(self):
         page = _page(overlay_count=0)
-        with patch(
-            "automation.navigation.capture_anomaly_context", new=AsyncMock()
-        ) as anomaly:
+        with patch("automation.navigation.capture_anomaly_context", new=AsyncMock()) as anomaly:
             assert await nav.sweep_unexpected_overlay(page) is False
         anomaly.assert_not_awaited()
 
@@ -550,13 +535,8 @@ class TestVerifyListingRendered:
     async def test_ready_selector_present_returns_true(self):
         page = _page("https://www.linkedin.com/search/results/people/")
         page.wait_for_selector = AsyncMock()  # race resolves
-        with patch.object(
-            sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=3)
-        ):
-            assert (
-                await nav.verify_listing_rendered(page, sel.SEARCH_RESULTS_READY)
-                is True
-            )
+        with patch.object(sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=3)):
+            assert await nav.verify_listing_rendered(page, sel.SEARCH_RESULTS_READY) is True
         page.reload.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -568,9 +548,7 @@ class TestVerifyListingRendered:
         empty_loc.count = AsyncMock(return_value=1)
         page.locator = MagicMock(return_value=empty_loc)
 
-        with patch.object(
-            sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=0)
-        ):
+        with patch.object(sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=0)):
             result = await nav.verify_listing_rendered(
                 page, sel.SEARCH_RESULTS_READY, empty_selector=".no-results"
             )
@@ -581,12 +559,8 @@ class TestVerifyListingRendered:
     async def test_not_rendered_reloads_once_then_succeeds(self):
         page = _page("https://www.linkedin.com/search/results/people/")
         # First race times out, second (after reload) resolves.
-        page.wait_for_selector = AsyncMock(
-            side_effect=[PWTimeoutError("not yet"), None]
-        )
-        with patch.object(
-            sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=2)
-        ):
+        page.wait_for_selector = AsyncMock(side_effect=[PWTimeoutError("not yet"), None])
+        with patch.object(sel.SEARCH_RESULTS_READY, "count", new=AsyncMock(return_value=2)):
             result = await nav.verify_listing_rendered(
                 page, sel.SEARCH_RESULTS_READY, ready_timeout_ms=5
             )
@@ -610,9 +584,9 @@ class TestVerifyListingRendered:
         page = _page("https://www.linkedin.com/search/results/people/")
         page.wait_for_selector = AsyncMock(side_effect=PWTimeoutError("never"))
         with patch.object(
-            sel.SEARCH_RESULTS_READY, "fail_loud", new=AsyncMock(
-                side_effect=SelectorNotFoundException("gone")
-            )
+            sel.SEARCH_RESULTS_READY,
+            "fail_loud",
+            new=AsyncMock(side_effect=SelectorNotFoundException("gone")),
         ) as fail_loud:
             with pytest.raises(SelectorNotFoundException):
                 await nav.verify_listing_rendered(
@@ -918,7 +892,7 @@ class TestCrashRecovery:
                 "https://www.linkedin.com/in/jane/",
                 check_path=False,
                 settle_timeout_ms=0,
-                hard_timeout_margin_s=1,     # post-goto budget ~1s
+                hard_timeout_margin_s=1,  # post-goto budget ~1s
                 recover=recover,
             )
         recover.assert_awaited_once()
@@ -1017,9 +991,7 @@ class TestSurfBenignInterstitials:
         # The email modal's gating fingerprint IS present (count > 0).
         page.locator = MagicMock(
             side_effect=lambda css="", *a, **k: MagicMock(
-                count=AsyncMock(
-                    return_value=1 if css == nav._EMAIL_MODAL_FINGERPRINT else 0
-                )
+                count=AsyncMock(return_value=1 if css == nav._EMAIL_MODAL_FINGERPRINT else 0)
             )
         )
         dismissed = await nav.surf_benign_interstitials(page)
@@ -1068,9 +1040,7 @@ class TestSurfBenignInterstitials:
     async def test_surf_runs_during_navigate_guarded(self):
         """navigate_guarded surfs after settle and before the landing guard."""
         page = _quiet_page()
-        with patch(
-            "automation.navigation.surf_benign_interstitials", new=AsyncMock()
-        ) as surf:
+        with patch("automation.navigation.surf_benign_interstitials", new=AsyncMock()) as surf:
             await nav.navigate_guarded(
                 page,
                 "https://www.linkedin.com/search/results/people/",
@@ -1082,9 +1052,7 @@ class TestSurfBenignInterstitials:
     @pytest.mark.asyncio
     async def test_surf_can_be_disabled(self):
         page = _quiet_page()
-        with patch(
-            "automation.navigation.surf_benign_interstitials", new=AsyncMock()
-        ) as surf:
+        with patch("automation.navigation.surf_benign_interstitials", new=AsyncMock()) as surf:
             await nav.navigate_guarded(
                 page,
                 "https://www.linkedin.com/search/results/people/",

@@ -1,13 +1,16 @@
 import json
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import and_, event, func, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlmodel import Session, SQLModel, create_engine, delete, select, update
+from sqlmodel import Session, SQLModel, col, create_engine, delete, select, update
 
+from utils.linkedin_identity import canonicalize_profile_url
 from utils.logging import get_logger
+from utils.permissions import restrict_permissions
 
 from .models import (
     PENDING_STATUSES,
@@ -21,6 +24,12 @@ from .models import (
 )
 
 logger = get_logger(__name__)
+
+# Python 3.12 deprecated sqlite3's implicit date/datetime adapters. Registering
+# the explicit ISO adapters SQLAlchemy's SQLite dialect expects keeps persisted
+# values stable and removes the runtime deprecation path.
+sqlite3.register_adapter(date, lambda value: value.isoformat())
+sqlite3.register_adapter(datetime, lambda value: value.isoformat(" "))
 
 
 def _stats_from_status_counts(status_counts: dict[str, int]) -> dict[str, int]:
@@ -41,9 +50,22 @@ def _stats_from_status_counts(status_counts: dict[str, int]) -> dict[str, int]:
 class DatabaseManager:
     """Database operations manager for LinkedIn networking CLI"""
 
+    # Ordered, append-only startup migrations. Each version is recorded only
+    # after its idempotent migration completes inside the same transaction.
+    # This makes schema evolution an explicit operation instead of relying on
+    # SQLAlchemy ``create_all()``, which never alters existing tables.
+    _SCHEMA_MIGRATIONS = (
+        (1, "campaign-targeting-columns"),
+        (2, "contact-reservation-token"),
+        (3, "canonical-contact-profile-urls"),
+    )
+
     def __init__(self, db_path: str = "linkedin_networking.db"):
         self.db_path = Path(db_path)
         logger.info(f"Initializing database at: {self.db_path}")
+        if str(self.db_path) != ":memory:":
+            self.db_path.touch(mode=0o600, exist_ok=True)
+            restrict_permissions(self.db_path, 0o600)
         # check_same_thread=False: the engine is shared across the sync CLI,
         # Textual worker threads and the async automation thread; SQLAlchemy's
         # pool hands each thread its own connection, so this is safe.
@@ -79,11 +101,10 @@ class DatabaseManager:
     def create_tables(self):
         """Create all database tables, migrating an existing DB if needed."""
         try:
-            # Add the reservation_token column to an existing contact table FIRST
-            # (#39 concurrency): the de-dup below selects Contact ORM objects,
-            # which reference reservation_token, so the column must exist before
-            # that read. A no-op on a fresh DB (no table) and on an up-to-date DB.
-            self._ensure_contact_reservation_token_column()
+            # Migrations run before ORM reads. In particular, the contact
+            # de-duplication below selects the current Contact model, so the
+            # reservation_token column must exist before that read.
+            self._run_schema_migrations()
             # De-duplicate any existing (campaign_id, profile_url) rows BEFORE
             # the unique index is enforced. A new DB has no contact table yet, so
             # this is a no-op there; an existing DB may carry duplicates from the
@@ -94,10 +115,128 @@ class DatabaseManager:
             # table; for a pre-existing contact table it is a no-op, so add the
             # equivalent unique index explicitly. Both are idempotent.
             self._ensure_contact_unique_index()
+            if str(self.db_path) != ":memory:":
+                restrict_permissions(self.db_path, 0o600)
             logger.info("Database tables created/verified successfully")
         except Exception as e:
             logger.error(f"Failed to create database tables: {e}")
             raise
+
+    def _run_schema_migrations(self) -> None:
+        """Apply every unapplied SQLite schema migration in version order."""
+        from sqlalchemy import text
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS schema_migration ("
+                    "version INTEGER PRIMARY KEY, "
+                    "name VARCHAR NOT NULL, "
+                    "applied_at DATETIME NOT NULL)"
+                )
+            )
+            applied = {row[0] for row in conn.execute(text("SELECT version FROM schema_migration"))}
+
+            for version, name in self._SCHEMA_MIGRATIONS:
+                # Migrations are idempotent and also act as postcondition
+                # checks. Run them even when recorded so a restored/partially
+                # rebuilt table cannot drift behind the migration ledger.
+                if version == 1:
+                    self._migrate_campaign_targeting_columns(conn)
+                elif version == 2:
+                    self._migrate_contact_reservation_token(conn)
+                elif version == 3:
+                    self._migrate_contact_profile_urls(conn)
+                else:  # pragma: no cover - append-only registry invariant
+                    raise RuntimeError(f"Unknown schema migration version {version}")
+                if version in applied:
+                    continue
+                conn.execute(
+                    text(
+                        "INSERT INTO schema_migration (version, name, applied_at) "
+                        "VALUES (:version, :name, :applied_at)"
+                    ),
+                    {
+                        "version": version,
+                        "name": name,
+                        "applied_at": datetime.now(UTC),
+                    },
+                )
+                logger.info("Applied schema migration %s (%s)", version, name)
+
+    @staticmethod
+    def _table_columns(conn, table_name: str) -> set[str]:
+        """Return SQLite column names for a trusted, internal table name."""
+        from sqlalchemy import text
+
+        return {row[1] for row in conn.execute(text(f"PRAGMA table_info({table_name})"))}
+
+    def _migrate_campaign_targeting_columns(self, conn) -> None:
+        """Add targeting columns introduced after the original Campaign schema."""
+        from sqlalchemy import text
+
+        columns = self._table_columns(conn, "campaign")
+        if not columns:
+            return
+        statements = {
+            "geo_urn": "ALTER TABLE campaign ADD COLUMN geo_urn VARCHAR",
+            "location_display": ("ALTER TABLE campaign ADD COLUMN location_display VARCHAR"),
+            "industry_ids": "ALTER TABLE campaign ADD COLUMN industry_ids VARCHAR",
+            "industry_display": ("ALTER TABLE campaign ADD COLUMN industry_display VARCHAR"),
+            "network": ('ALTER TABLE campaign ADD COLUMN network VARCHAR DEFAULT \'["F","S"]\''),
+            "network_display": (
+                "ALTER TABLE campaign ADD COLUMN network_display VARCHAR "
+                "DEFAULT '1st + 2nd degree connections'"
+            ),
+        }
+        for column, statement in statements.items():
+            if column not in columns:
+                conn.execute(text(statement))
+
+    def _migrate_contact_reservation_token(self, conn) -> None:
+        """Add the nullable ownership token used by the send reservation tail."""
+        from sqlalchemy import text
+
+        columns = self._table_columns(conn, "contact")
+        if columns and "reservation_token" not in columns:
+            conn.execute(text("ALTER TABLE contact ADD COLUMN reservation_token VARCHAR"))
+
+    def _migrate_contact_profile_urls(self, conn) -> None:
+        """Canonicalize stored profile identities and collapse URL aliases."""
+        from sqlalchemy import text
+
+        if not self._table_columns(conn, "contact"):
+            return
+        rows = list(
+            conn.execute(
+                text("SELECT id, campaign_id, profile_url, status FROM contact ORDER BY id")
+            ).mappings()
+        )
+        groups: dict[tuple[int, str], list] = {}
+        for row in rows:
+            canonical = canonicalize_profile_url(row["profile_url"])
+            groups.setdefault((row["campaign_id"], canonical), []).append(row)
+
+        for (_campaign_id, canonical), aliases in groups.items():
+            keeper = max(
+                aliases,
+                key=lambda row: (
+                    self._STATUS_KEEPER_RANK.get(row["status"], -1),
+                    row["id"],
+                ),
+            )
+            # Delete aliases first so an existing unique index cannot reject
+            # the keeper's canonical URL update.
+            for row in aliases:
+                if row["id"] != keeper["id"]:
+                    conn.execute(
+                        text("DELETE FROM contact WHERE id = :id"),
+                        {"id": row["id"]},
+                    )
+            conn.execute(
+                text("UPDATE contact SET profile_url = :url WHERE id = :id"),
+                {"url": canonical, "id": keeper["id"]},
+            )
 
     def _ensure_contact_reservation_token_column(self) -> None:
         """Add the nullable ``reservation_token`` column if an existing DB lacks it.
@@ -108,20 +247,10 @@ class DatabaseManager:
         ``ADD COLUMN IF NOT EXISTS``, so check the existing columns first. A
         no-op when the table is absent (fresh DB) or already has the column.
         """
-        from sqlalchemy import inspect as sa_inspect
-        from sqlalchemy import text
-
-        inspector = sa_inspect(self.engine)
-        if not inspector.has_table("contact"):
-            return
-        columns = {c["name"] for c in inspector.get_columns("contact")}
-        if "reservation_token" in columns:
-            return
+        # Compatibility wrapper for callers/tests written before the versioned
+        # migration registry. New startup code uses _run_schema_migrations().
         with self.engine.begin() as conn:
-            conn.execute(
-                text("ALTER TABLE contact ADD COLUMN reservation_token VARCHAR")
-            )
-        logger.info("Added reservation_token column to contact table")
+            self._migrate_contact_reservation_token(conn)
 
     def _dedupe_contacts_before_unique_index(self) -> int:
         """Collapse duplicate (campaign_id, profile_url) contact rows.
@@ -151,7 +280,7 @@ class DatabaseManager:
         with self.get_session() as session:
             groups = session.exec(
                 select(Contact.campaign_id, Contact.profile_url)
-                .group_by(Contact.campaign_id, Contact.profile_url)
+                .group_by(col(Contact.campaign_id), col(Contact.profile_url))
                 .having(text("COUNT(*) > 1"))
             ).all()
             for campaign_id, profile_url in groups:
@@ -174,8 +303,7 @@ class DatabaseManager:
             session.commit()
         if deleted:
             logger.info(
-                f"De-duplicated {deleted} duplicate contact row(s) before "
-                f"applying the unique index"
+                f"De-duplicated {deleted} duplicate contact row(s) before applying the unique index"
             )
         return deleted
 
@@ -275,12 +403,12 @@ class DatabaseManager:
                 if campaign:
                     # Bulk-delete dependents first so the FK constraint
                     # (PRAGMA foreign_keys=ON) never sees an orphaned child.
-                    contact_result = session.exec(
-                        delete(Contact).where(Contact.campaign_id == campaign_id)
+                    contact_result = session.connection().execute(
+                        delete(Contact).where(col(Contact.campaign_id) == campaign_id)
                     )
                     contact_count = contact_result.rowcount or 0
-                    analytics_result = session.exec(
-                        delete(Analytics).where(Analytics.campaign_id == campaign_id)
+                    analytics_result = session.connection().execute(
+                        delete(Analytics).where(col(Analytics.campaign_id) == campaign_id)
                     )
                     analytics_count = analytics_result.rowcount or 0
 
@@ -302,12 +430,16 @@ class DatabaseManager:
     def create_contact(self, contact_data: dict[str, Any]) -> Contact:
         """Create a new contact"""
         try:
+            contact_data = dict(contact_data)
+            contact_data["profile_url"] = canonicalize_profile_url(contact_data.get("profile_url"))
             contact = Contact(**contact_data)
             with self.get_session() as session:
                 session.add(contact)
                 session.commit()
                 session.refresh(contact)
-                logger.debug(f"Created contact: {contact.name} (ID: {contact.id}, Campaign: {contact.campaign_id})")
+                logger.debug(
+                    f"Created contact: {contact.name} (ID: {contact.id}, Campaign: {contact.campaign_id})"
+                )
                 return contact
         except Exception as e:
             logger.error(f"Failed to create contact: {e}")
@@ -357,9 +489,7 @@ class DatabaseManager:
 
     # Columns the upsert conflict-update must never overwrite: the conflict keys
     # themselves and the immutable creation timestamp.
-    _UPSERT_PRESERVE_COLUMNS = frozenset(
-        {"id", "campaign_id", "profile_url", "created_at"}
-    )
+    _UPSERT_PRESERVE_COLUMNS = frozenset({"id", "campaign_id", "profile_url", "created_at"})
 
     def upsert_contact(
         self,
@@ -404,6 +534,8 @@ class DatabaseManager:
         normally creates fresh and never collides cross-campaign.
         """
         try:
+            contact_data = dict(contact_data)
+            contact_data["profile_url"] = canonicalize_profile_url(contact_data.get("profile_url"))
             campaign_id = contact_data.get("campaign_id")
             profile_url = contact_data.get("profile_url")
             now = datetime.now(UTC)
@@ -417,18 +549,12 @@ class DatabaseManager:
             update_set["updated_at"] = now
             with self.get_session() as session:
                 stmt = sqlite_insert(Contact).values(**contact_data)
-                on_conflict_kwargs = {
-                    "index_elements": ["campaign_id", "profile_url"],
-                    "set_": update_set,
-                }
-                guards = []
+                guards: list[Any] = []
                 if protect_finalized:
                     # Make the update a no-op when the existing row is finalized,
                     # so a concurrent run's confirmed/ambiguous send is never
                     # downgraded to a reservation/retryable marker.
-                    guards.append(
-                        Contact.status.notin_(self._FINALIZED_CONTACT_STATUSES)
-                    )
+                    guards.append(col(Contact.status).notin_(self._FINALIZED_CONTACT_STATUSES))
                 if protect_other_reservation:
                     # Don't steal a live reservation owned by another attempt:
                     # block the update when the existing row is reserved with a
@@ -437,17 +563,20 @@ class DatabaseManager:
                     new_token = contact_data.get("reservation_token")
                     guards.append(
                         or_(
-                            Contact.status != "reserved",
-                            Contact.reservation_token.is_(None),
-                            Contact.reservation_token == new_token,
+                            col(Contact.status) != "reserved",
+                            col(Contact.reservation_token).is_(None),
+                            col(Contact.reservation_token) == new_token,
                         )
                     )
+                guard = None
                 if guards:
-                    on_conflict_kwargs["where"] = (
-                        guards[0] if len(guards) == 1 else and_(*guards)
-                    )
-                stmt = stmt.on_conflict_do_update(**on_conflict_kwargs)
-                session.exec(stmt)
+                    guard = guards[0] if len(guards) == 1 else and_(*guards)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["campaign_id", "profile_url"],
+                    set_=update_set,
+                    where=guard,
+                )
+                session.execute(stmt)
                 session.commit()
                 contact = session.exec(
                     select(Contact).where(
@@ -459,6 +588,7 @@ class DatabaseManager:
                     f"Upserted contact for {profile_url}: "
                     f"status={contact.status if contact else None}"
                 )
+                assert contact is not None, "contact upsert did not persist a row"
                 return contact
         except Exception as e:
             logger.error(f"Failed to upsert contact: {e}")
@@ -497,6 +627,7 @@ class DatabaseManager:
         deletes other unfinalized statuses. With no flags, all rows are deleted.
         """
         try:
+            profile_url = canonicalize_profile_url(profile_url)
             with self.get_session() as session:
                 rows = session.exec(
                     select(Contact).where(
@@ -521,9 +652,7 @@ class DatabaseManager:
                     deleted += 1
                 session.commit()
                 if deleted:
-                    logger.debug(
-                        f"Deleted {deleted} contact row(s) for {profile_url}"
-                    )
+                    logger.debug(f"Deleted {deleted} contact row(s) for {profile_url}")
                 return deleted
         except Exception as e:
             logger.error(f"Failed to delete contacts for {profile_url}: {e}")
@@ -548,14 +677,15 @@ class DatabaseManager:
         other attempt's row must be left alone. Best-effort: logged, not raised.
         """
         try:
+            profile_url = canonicalize_profile_url(profile_url)
             with self.get_session() as session:
                 stmt = (
                     update(Contact)
                     .where(
-                        Contact.campaign_id == campaign_id,
-                        Contact.profile_url == profile_url,
-                        Contact.status == "reserved",
-                        Contact.reservation_token == reservation_token,
+                        col(Contact.campaign_id) == campaign_id,
+                        col(Contact.profile_url) == profile_url,
+                        col(Contact.status) == "reserved",
+                        col(Contact.reservation_token) == reservation_token,
                     )
                     .values(
                         status="found",
@@ -564,18 +694,14 @@ class DatabaseManager:
                         updated_at=datetime.now(UTC),
                     )
                 )
-                result = session.exec(stmt)
+                result = session.connection().execute(stmt)
                 session.commit()
                 downgraded = result.rowcount or 0
                 if downgraded:
-                    logger.debug(
-                        f"Downgraded own reserved marker to found for {profile_url}"
-                    )
+                    logger.debug(f"Downgraded own reserved marker to found for {profile_url}")
                 return downgraded
         except Exception as e:
-            logger.error(
-                f"Failed to downgrade own reservation for {profile_url}: {e}"
-            )
+            logger.error(f"Failed to downgrade own reservation for {profile_url}: {e}")
             return 0
 
     def promote_reserved_to_possibly_sent(
@@ -601,16 +727,15 @@ class DatabaseManager:
         reconciled by a concurrent run). Best-effort: logged, not raised.
         """
         try:
+            profile_url = canonicalize_profile_url(profile_url)
             with self.get_session() as session:
                 where_clauses = [
-                    Contact.campaign_id == campaign_id,
-                    Contact.profile_url == profile_url,
-                    Contact.status == "reserved",
+                    col(Contact.campaign_id) == campaign_id,
+                    col(Contact.profile_url) == profile_url,
+                    col(Contact.status) == "reserved",
                 ]
                 if reservation_token is not None:
-                    where_clauses.append(
-                        Contact.reservation_token == reservation_token
-                    )
+                    where_clauses.append(col(Contact.reservation_token) == reservation_token)
                 stmt = (
                     update(Contact)
                     .where(*where_clauses)
@@ -620,19 +745,16 @@ class DatabaseManager:
                         updated_at=datetime.now(UTC),
                     )
                 )
-                result = session.exec(stmt)
+                result = session.connection().execute(stmt)
                 session.commit()
                 promoted = result.rowcount or 0
                 if promoted:
                     logger.debug(
-                        f"Promoted {promoted} reserved marker(s) to "
-                        f"possibly_sent for {profile_url}"
+                        f"Promoted {promoted} reserved marker(s) to possibly_sent for {profile_url}"
                     )
                 return promoted
         except Exception as e:
-            logger.error(
-                f"Failed to promote reserved marker for {profile_url}: {e}"
-            )
+            logger.error(f"Failed to promote reserved marker for {profile_url}: {e}")
             return 0
 
     def get_contacts(self, campaign_id: int | None = None) -> list[Contact]:
@@ -673,10 +795,7 @@ class DatabaseManager:
         """Get contacts by status for a campaign"""
         with self.get_session() as session:
             contacts = session.exec(
-                select(Contact).where(
-                    Contact.campaign_id == campaign_id,
-                    Contact.status == status
-                )
+                select(Contact).where(Contact.campaign_id == campaign_id, Contact.status == status)
             ).all()
             return list(contacts)
 
@@ -688,8 +807,7 @@ class DatabaseManager:
                 # Check if analytics record exists for this date
                 existing = session.exec(
                     select(Analytics).where(
-                        Analytics.campaign_id == campaign_id,
-                        Analytics.date == date_str
+                        Analytics.campaign_id == campaign_id, Analytics.date == date_str
                     )
                 ).first()
 
@@ -704,11 +822,7 @@ class DatabaseManager:
                     return existing
                 else:
                     # Create new record
-                    analytics = Analytics(
-                        campaign_id=campaign_id,
-                        date=date_str,
-                        **metrics
-                    )
+                    analytics = Analytics(campaign_id=campaign_id, date=date_str, **metrics)
                     session.add(analytics)
                     session.commit()
                     session.refresh(analytics)
@@ -724,7 +838,7 @@ class DatabaseManager:
             analytics = session.exec(
                 select(Analytics)
                 .where(Analytics.campaign_id == campaign_id)
-                .order_by(Analytics.date.desc())
+                .order_by(col(Analytics.date).desc())
                 .limit(days)
             ).all()
             return list(analytics)
@@ -734,9 +848,7 @@ class DatabaseManager:
         """Get setting value"""
         try:
             with self.get_session() as session:
-                setting = session.exec(
-                    select(Settings).where(Settings.key == key)
-                ).first()
+                setting = session.exec(select(Settings).where(Settings.key == key)).first()
                 if setting:
                     try:
                         value = json.loads(setting.value)
@@ -751,13 +863,11 @@ class DatabaseManager:
             logger.error(f"Failed to get setting '{key}': {e}")
             return default
 
-    def set_setting(self, key: str, value: Any, description: str = None):
+    def set_setting(self, key: str, value: Any, description: str | None = None):
         """Set setting value"""
         try:
             with self.get_session() as session:
-                existing = session.exec(
-                    select(Settings).where(Settings.key == key)
-                ).first()
+                existing = session.exec(select(Settings).where(Settings.key == key)).first()
 
                 value_str = json.dumps(value) if not isinstance(value, str) else value
 
@@ -768,11 +878,7 @@ class DatabaseManager:
                         existing.description = description
                     logger.debug(f"Updated setting '{key}' = {value}")
                 else:
-                    setting = Settings(
-                        key=key,
-                        value=value_str,
-                        description=description
-                    )
+                    setting = Settings(key=key, value=value_str, description=description)
                     session.add(setting)
                     logger.debug(f"Created setting '{key}' = {value}")
 
@@ -791,9 +897,7 @@ class DatabaseManager:
         try:
             with self.get_session() as session:
                 row = session.exec(
-                    select(DailyConnectionCount).where(
-                        DailyConnectionCount.date == date_str
-                    )
+                    select(DailyConnectionCount).where(DailyConnectionCount.date == date_str)
                 ).first()
                 count = row.count if row else 0
                 logger.debug(f"Daily connection count for {date_str}: {count}")
@@ -802,9 +906,7 @@ class DatabaseManager:
             logger.error(f"Failed to get daily connection count for {date_str}: {e}")
             raise
 
-    def get_weekly_connection_count(
-        self, reference_date: date | None = None
-    ) -> int:
+    def get_weekly_connection_count(self, reference_date: date | None = None) -> int:
         """Sum the connection counts over the trailing 7 local days.
 
         LinkedIn's binding invitation cap is a rolling ~weekly one, so this adds
@@ -820,12 +922,11 @@ class DatabaseManager:
             day_keys = [(ref - timedelta(days=n)).isoformat() for n in range(7)]
             with self.get_session() as session:
                 total = session.exec(
-                    select(func.coalesce(func.sum(DailyConnectionCount.count), 0))
-                    .where(DailyConnectionCount.date.in_(day_keys))
+                    select(func.coalesce(func.sum(DailyConnectionCount.count), 0)).where(
+                        col(DailyConnectionCount.date).in_(day_keys)
+                    )
                 ).one()
-                logger.debug(
-                    f"Weekly connection count ending {ref.isoformat()}: {total}"
-                )
+                logger.debug(f"Weekly connection count ending {ref.isoformat()}: {total}")
                 return total or 0
         except Exception as e:
             logger.error(f"Failed to get weekly connection count: {e}")
@@ -850,26 +951,22 @@ class DatabaseManager:
                 stmt = stmt.on_conflict_do_update(
                     index_elements=["date"],
                     set_={
-                        "count": DailyConnectionCount.count + 1,
+                        "count": col(DailyConnectionCount.count) + 1,
                         "last_action_at": now,
                         "updated_at": now,
                     },
                 )
-                session.exec(stmt)
+                session.execute(stmt)
                 session.commit()
                 count = session.exec(
-                    select(DailyConnectionCount.count).where(
-                        DailyConnectionCount.date == date_str
-                    )
+                    select(DailyConnectionCount.count).where(DailyConnectionCount.date == date_str)
                 ).first()
-                logger.debug(
-                    f"Incremented daily connection count for {date_str} to {count}"
-                )
+                logger.debug(f"Incremented daily connection count for {date_str} to {count}")
+                if count is None:
+                    raise RuntimeError("daily count upsert did not persist a row")
                 return count
         except Exception as e:
-            logger.error(
-                f"Failed to increment daily connection count for {date_str}: {e}"
-            )
+            logger.error(f"Failed to increment daily connection count for {date_str}: {e}")
             raise
 
     def reserve_daily_slot(self, date_str: str, limit: int) -> int | None:
@@ -911,33 +1008,26 @@ class DatabaseManager:
                 stmt = stmt.on_conflict_do_update(
                     index_elements=["date"],
                     set_={
-                        "count": DailyConnectionCount.count + 1,
+                        "count": col(DailyConnectionCount.count) + 1,
                         "updated_at": now,
                     },
-                    where=DailyConnectionCount.count < limit,
+                    where=col(DailyConnectionCount.count) < limit,
                 )
-                result = session.exec(stmt)
+                result = session.connection().execute(stmt)
                 session.commit()
                 if result.rowcount == 0:
                     # Guard blocked the update: the day is already at the limit.
                     logger.debug(
-                        f"Daily slot reservation refused for {date_str}: "
-                        f"already at limit {limit}"
+                        f"Daily slot reservation refused for {date_str}: already at limit {limit}"
                     )
                     return None
                 count = session.exec(
-                    select(DailyConnectionCount.count).where(
-                        DailyConnectionCount.date == date_str
-                    )
+                    select(DailyConnectionCount.count).where(DailyConnectionCount.date == date_str)
                 ).first()
-                logger.debug(
-                    f"Reserved daily connection slot for {date_str}: {count}/{limit}"
-                )
+                logger.debug(f"Reserved daily connection slot for {date_str}: {count}/{limit}")
                 return count
         except Exception as e:
-            logger.error(
-                f"Failed to reserve daily connection slot for {date_str}: {e}"
-            )
+            logger.error(f"Failed to reserve daily connection slot for {date_str}: {e}")
             raise
 
     def release_daily_slot(self, date_str: str) -> None:
@@ -952,15 +1042,15 @@ class DatabaseManager:
                 stmt = (
                     update(DailyConnectionCount)
                     .where(
-                        DailyConnectionCount.date == date_str,
-                        DailyConnectionCount.count > 0,
+                        col(DailyConnectionCount.date) == date_str,
+                        col(DailyConnectionCount.count) > 0,
                     )
                     .values(
-                        count=DailyConnectionCount.count - 1,
+                        count=col(DailyConnectionCount.count) - 1,
                         updated_at=datetime.now(UTC),
                     )
                 )
-                session.exec(stmt)
+                session.execute(stmt)
                 session.commit()
                 logger.debug(f"Released a daily connection slot for {date_str}")
         except Exception as e:
@@ -978,10 +1068,10 @@ class DatabaseManager:
             with self.get_session() as session:
                 stmt = (
                     update(DailyConnectionCount)
-                    .where(DailyConnectionCount.date == date_str)
+                    .where(col(DailyConnectionCount.date) == date_str)
                     .values(last_action_at=datetime.now(UTC))
                 )
-                session.exec(stmt)
+                session.execute(stmt)
                 session.commit()
                 logger.debug(f"Marked a connection sent for {date_str}")
         except Exception as e:
@@ -999,7 +1089,7 @@ class DatabaseManager:
                 row = session.exec(
                     select(DailyConnectionCount)
                     .where(DailyConnectionCount.last_action_at != None)  # noqa: E711
-                    .order_by(DailyConnectionCount.last_action_at.desc())
+                    .order_by(col(DailyConnectionCount.last_action_at).desc())
                 ).first()
                 return row.last_action_at if row else None
         except Exception as e:
@@ -1026,14 +1116,12 @@ class DatabaseManager:
                     session.exec(
                         select(Contact.status, func.count())
                         .where(Contact.campaign_id == campaign_id)
-                        .group_by(Contact.status)
+                        .group_by(col(Contact.status))
                     ).all()
                 )
                 total_sent = sum(status_counts.get(s, 0) for s in SENT_STATUSES)
                 total_accepted = status_counts.get(ContactStatus.ACCEPTED, 0)
-                total_pending = sum(
-                    status_counts.get(s, 0) for s in PENDING_STATUSES
-                )
+                total_pending = sum(status_counts.get(s, 0) for s in PENDING_STATUSES)
 
                 campaign.total_sent = total_sent
                 campaign.total_accepted = total_accepted
@@ -1041,7 +1129,9 @@ class DatabaseManager:
                 campaign.updated_at = datetime.now(UTC)
 
                 session.commit()
-                logger.debug(f"Updated stats for campaign {campaign_id}: sent={total_sent}, accepted={total_accepted}, pending={total_pending}")
+                logger.debug(
+                    f"Updated stats for campaign {campaign_id}: sent={total_sent}, accepted={total_accepted}, pending={total_pending}"
+                )
         except Exception as e:
             logger.error(f"Failed to update campaign stats for {campaign_id}: {e}")
             raise
@@ -1061,7 +1151,7 @@ class DatabaseManager:
                 session.exec(
                     select(Contact.status, func.count())
                     .where(Contact.campaign_id == campaign_id)
-                    .group_by(Contact.status)
+                    .group_by(col(Contact.status))
                 ).all()
             )
         return _stats_from_status_counts(status_counts)
@@ -1076,8 +1166,9 @@ class DatabaseManager:
         """
         with self.get_session() as session:
             rows = session.exec(
-                select(Contact.campaign_id, Contact.status, func.count())
-                .group_by(Contact.campaign_id, Contact.status)
+                select(Contact.campaign_id, Contact.status, func.count()).group_by(
+                    col(Contact.campaign_id), col(Contact.status)
+                )
             ).all()
         per_campaign: dict[int, dict[str, int]] = {}
         for campaign_id, status, count in rows:
@@ -1091,13 +1182,9 @@ class DatabaseManager:
         """Get overall dashboard statistics"""
         try:
             with self.get_session() as session:
-                total_campaigns = session.exec(
-                    select(func.count()).select_from(Campaign)
-                ).one()
+                total_campaigns = session.exec(select(func.count()).select_from(Campaign)).one()
                 active_campaigns = session.exec(
-                    select(func.count())
-                    .select_from(Campaign)
-                    .where(Campaign.active == True)  # noqa: E712
+                    select(func.count()).select_from(Campaign).where(Campaign.active == True)  # noqa: E712
                 ).one()
                 # See update_campaign_stats: "possibly_sent" counts as sent and
                 # pending (assumed-sent, awaiting acceptance) so an ambiguous send
@@ -1105,19 +1192,19 @@ class DatabaseManager:
                 # (issue #39, a pre-send skip marker only) is excluded from both.
                 status_counts = dict(
                     session.exec(
-                        select(Contact.status, func.count()).group_by(Contact.status)
+                        select(Contact.status, func.count()).group_by(col(Contact.status))
                     ).all()
                 )
                 total_contacts = sum(status_counts.values())
                 total_sent = sum(status_counts.get(s, 0) for s in SENT_STATUSES)
                 total_accepted = status_counts.get(ContactStatus.ACCEPTED, 0)
-                total_pending = sum(
-                    status_counts.get(s, 0) for s in PENDING_STATUSES
-                )
+                total_pending = sum(status_counts.get(s, 0) for s in PENDING_STATUSES)
 
                 acceptance_rate = (total_accepted / total_sent * 100) if total_sent > 0 else 0
 
-                logger.debug(f"Generated dashboard stats: {total_campaigns} campaigns, {total_contacts} contacts")
+                logger.debug(
+                    f"Generated dashboard stats: {total_campaigns} campaigns, {total_contacts} contacts"
+                )
 
                 return {
                     "total_campaigns": total_campaigns,
@@ -1126,7 +1213,7 @@ class DatabaseManager:
                     "total_sent": total_sent,
                     "total_accepted": total_accepted,
                     "total_pending": total_pending,
-                    "acceptance_rate": round(acceptance_rate, 1)
+                    "acceptance_rate": round(acceptance_rate, 1),
                 }
         except Exception as e:
             logger.error(f"Failed to get dashboard stats: {e}")

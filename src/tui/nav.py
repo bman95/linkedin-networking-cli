@@ -15,10 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from textual.app import App
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -36,43 +33,41 @@ class NavItem:
     key: str
     title: str
     description: str
-    push: Callable[[App], None]
+    push: Callable[[Any], None]
     home: bool = True
 
 
-def _dashboard(app: App) -> None:
+def _dashboard(app: Any) -> None:
     from .screens.dashboard import DashboardScreen
 
     app.push_screen(DashboardScreen(app.db_manager))
 
 
-def _campaigns(app: App) -> None:
+def _campaigns(app: Any) -> None:
     from .screens.campaigns import CampaignsScreen
 
     app.push_screen(CampaignsScreen(app.db_manager))
 
 
-def _create(app: App) -> None:
+def _create(app: Any) -> None:
     from .screens.create_campaign import CreateCampaignScreen
 
     app.push_screen(CreateCampaignScreen(app.db_manager))
 
 
-def _settings(app: App) -> None:
+def _settings(app: Any) -> None:
     from .screens.settings_view import SettingsScreen
 
     app.push_screen(SettingsScreen(app.db_manager))
 
 
 NAV_ITEMS: tuple[NavItem, ...] = (
-    NavItem("dashboard", "Dashboard",
-            "Campaign overview, connection stats, recent activity", _dashboard),
-    NavItem("campaigns", "Campaigns",
-            "Browse, run and manage your outreach campaigns", _campaigns),
-    NavItem("create", "New Campaign",
-            "Set up a new outreach campaign", _create),
-    NavItem("settings", "Settings",
-            "Credentials, browser, rate limits, data locations", _settings),
+    NavItem(
+        "dashboard", "Dashboard", "Campaign overview, connection stats, recent activity", _dashboard
+    ),
+    NavItem("campaigns", "Campaigns", "Browse, run and manage your outreach campaigns", _campaigns),
+    NavItem("create", "New Campaign", "Set up a new outreach campaign", _create),
+    NavItem("settings", "Settings", "Credentials, browser, rate limits, data locations", _settings),
 )
 
 #: The home launcher's destinations (issue #42 shrank home to four: Dashboard ·

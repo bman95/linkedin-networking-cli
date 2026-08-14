@@ -5,6 +5,7 @@ from typing import Any
 from zoneinfo import TZPATH, available_timezones
 
 from utils.logging import get_logger
+from utils.permissions import ensure_private_directory, restrict_permissions, write_private_text
 
 logger = get_logger(__name__)
 
@@ -34,6 +35,96 @@ EDITABLE_SETTINGS = {
     "connection_cooldown": "CONNECTION_COOLDOWN",
     "search_limit": "SEARCH_LIMIT",
 }
+
+AUTOMATION_DEFAULTS = {
+    "connection_delay_min": 2,
+    "connection_delay_max": 5,
+    "daily_connection_limit": 20,
+    "connection_cooldown": 0,
+    "search_limit": 100,
+    "typing_delay_min": 50,
+    "typing_delay_max": 150,
+    "action_delay_min": 1,
+    "action_delay_max": 4,
+    "max_actions_per_minute": 20,
+}
+
+NAVIGATION_DEFAULTS = {
+    "goto_timeout_ms": 30000,
+    "max_retries": 2,
+    "retry_backoff_base_s": 3,
+    "hard_timeout_margin_s": 15,
+    "interaction_watchdog_s": 240,
+}
+
+
+def _validate_minimum(settings: dict[str, int], key: str, minimum: int, fallback: int) -> None:
+    value = settings.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        logger.warning(
+            "Invalid %s=%r; expected an integer >= %s, falling back to %s",
+            key,
+            value,
+            minimum,
+            fallback,
+        )
+        settings[key] = fallback
+
+
+def _validate_range(settings: dict[str, int], minimum_key: str, maximum_key: str) -> None:
+    minimum = settings.get(minimum_key)
+    maximum = settings.get(maximum_key)
+    if (
+        isinstance(minimum, bool)
+        or isinstance(maximum, bool)
+        or not isinstance(minimum, int)
+        or not isinstance(maximum, int)
+        or minimum < 0
+        or maximum < minimum
+    ):
+        fallback_minimum = AUTOMATION_DEFAULTS[minimum_key]
+        fallback_maximum = AUTOMATION_DEFAULTS[maximum_key]
+        logger.warning(
+            "Invalid range %s=%r, %s=%r; falling back to %s-%s",
+            minimum_key,
+            minimum,
+            maximum_key,
+            maximum,
+            fallback_minimum,
+            fallback_maximum,
+        )
+        settings[minimum_key] = fallback_minimum
+        settings[maximum_key] = fallback_maximum
+
+
+def validate_automation_settings(settings: dict[str, int]) -> dict[str, int]:
+    """Return effective automation settings with all runtime invariants enforced."""
+    validated = dict(settings)
+    _validate_range(validated, "connection_delay_min", "connection_delay_max")
+    _validate_range(validated, "typing_delay_min", "typing_delay_max")
+    _validate_range(validated, "action_delay_min", "action_delay_max")
+    for key, minimum in (
+        ("daily_connection_limit", 1),
+        ("connection_cooldown", 0),
+        ("search_limit", 1),
+        ("max_actions_per_minute", 1),
+    ):
+        _validate_minimum(validated, key, minimum, AUTOMATION_DEFAULTS[key])
+    return validated
+
+
+def validate_navigation_settings(settings: dict[str, int]) -> dict[str, int]:
+    """Return navigation settings that cannot disable timeouts or retry bounds."""
+    validated = dict(settings)
+    for key, minimum in (
+        ("goto_timeout_ms", 1),
+        ("max_retries", 0),
+        ("retry_backoff_base_s", 0),
+        ("hard_timeout_margin_s", 0),
+        ("interaction_watchdog_s", 1),
+    ):
+        _validate_minimum(validated, key, minimum, NAVIGATION_DEFAULTS[key])
+    return validated
 
 
 def effective_daily_limit(campaign_limit: Any, fallback: int) -> int:
@@ -85,7 +176,7 @@ class AppSettings:
 
     def __init__(self):
         self.app_dir = Path.home() / ".linkedin-networking-cli"
-        self.app_dir.mkdir(exist_ok=True)
+        ensure_private_directory(self.app_dir)
         logger.info(f"Application directory: {self.app_dir}")
 
         self.db_path = self.app_dir / "linkedin_networking.db"
@@ -99,7 +190,9 @@ class AppSettings:
         """Get LinkedIn email from environment"""
         email = os.getenv("LINKEDIN_EMAIL")
         if email:
-            logger.debug(f"LinkedIn email configured: {email[:3]}***@{email.split('@')[1] if '@' in email else '***'}")
+            logger.debug(
+                f"LinkedIn email configured: {email[:3]}***@{email.split('@')[1] if '@' in email else '***'}"
+            )
         else:
             logger.warning("LINKEDIN_EMAIL environment variable not set")
         return email
@@ -157,9 +250,8 @@ class AppSettings:
         except (OSError, json.JSONDecodeError):
             existing = {}
         existing.update(values)
-        self.config_path.write_text(
-            json.dumps(existing, indent=2) + "\n", encoding="utf-8"
-        )
+        write_private_text(self.config_path, json.dumps(existing, indent=2) + "\n")
+        restrict_permissions(self.config_path, 0o600)
         logger.info("Saved setting overrides to %s: %s", self.config_path, values)
 
     @staticmethod
@@ -182,7 +274,7 @@ class AppSettings:
         # leading prefix, since the inner path is a valid IANA id.
         for prefix in ("posix/", "right/"):
             if candidate.startswith(prefix):
-                candidate = candidate[len(prefix):]
+                candidate = candidate[len(prefix) :]
         return candidate if candidate in available_timezones() else None
 
     @staticmethod
@@ -234,7 +326,7 @@ class AppSettings:
                 marker = "zoneinfo/"
                 idx = target.find(marker)
                 if idx != -1:
-                    normalized = cls._normalize_timezone(target[idx + len(marker):])
+                    normalized = cls._normalize_timezone(target[idx + len(marker) :])
                     if normalized:
                         return normalized
         except OSError:
@@ -243,9 +335,7 @@ class AppSettings:
         etc_tz = Path("/etc/timezone")
         try:
             if etc_tz.exists():
-                normalized = cls._normalize_timezone(
-                    etc_tz.read_text(encoding="utf-8").strip()
-                )
+                normalized = cls._normalize_timezone(etc_tz.read_text(encoding="utf-8").strip())
                 if normalized:
                     return normalized
         except OSError:
@@ -325,21 +415,41 @@ class AppSettings:
         the app would silently do nothing whenever ``.env`` also sets it.
         """
         settings = {
-            "connection_delay_min": _env_int("CONNECTION_DELAY_MIN", 2),
-            "connection_delay_max": _env_int("CONNECTION_DELAY_MAX", 5),
-            "daily_connection_limit": _env_int("DAILY_CONNECTION_LIMIT", 20),
-            "connection_cooldown": _env_int("CONNECTION_COOLDOWN", 0),
-            "search_limit": _env_int("SEARCH_LIMIT", 100),
+            "connection_delay_min": _env_int(
+                "CONNECTION_DELAY_MIN", AUTOMATION_DEFAULTS["connection_delay_min"]
+            ),
+            "connection_delay_max": _env_int(
+                "CONNECTION_DELAY_MAX", AUTOMATION_DEFAULTS["connection_delay_max"]
+            ),
+            "daily_connection_limit": _env_int(
+                "DAILY_CONNECTION_LIMIT", AUTOMATION_DEFAULTS["daily_connection_limit"]
+            ),
+            "connection_cooldown": _env_int(
+                "CONNECTION_COOLDOWN", AUTOMATION_DEFAULTS["connection_cooldown"]
+            ),
+            "search_limit": _env_int("SEARCH_LIMIT", AUTOMATION_DEFAULTS["search_limit"]),
             # Humanization tunables (issue #15). Typing is per-keystroke in ms;
             # action dwell is between major actions in seconds; the per-minute
             # cap throttles a sliding 60s window of actions.
-            "typing_delay_min": _env_int("TYPING_DELAY_MIN", 50),
-            "typing_delay_max": _env_int("TYPING_DELAY_MAX", 150),
-            "action_delay_min": _env_int("ACTION_DELAY_MIN", 1),
-            "action_delay_max": _env_int("ACTION_DELAY_MAX", 4),
-            "max_actions_per_minute": _env_int("MAX_ACTIONS_PER_MINUTE", 20),
+            "typing_delay_min": _env_int(
+                "TYPING_DELAY_MIN", AUTOMATION_DEFAULTS["typing_delay_min"]
+            ),
+            "typing_delay_max": _env_int(
+                "TYPING_DELAY_MAX", AUTOMATION_DEFAULTS["typing_delay_max"]
+            ),
+            "action_delay_min": _env_int(
+                "ACTION_DELAY_MIN", AUTOMATION_DEFAULTS["action_delay_min"]
+            ),
+            "action_delay_max": _env_int(
+                "ACTION_DELAY_MAX", AUTOMATION_DEFAULTS["action_delay_max"]
+            ),
+            "max_actions_per_minute": _env_int(
+                "MAX_ACTIONS_PER_MINUTE",
+                AUTOMATION_DEFAULTS["max_actions_per_minute"],
+            ),
         }
         settings.update(self.load_overrides())
+        settings = validate_automation_settings(settings)
 
         logger.debug(
             "Automation settings: delay=%s-%ss, daily_limit=%s, cooldown=%ss, "
@@ -379,12 +489,24 @@ class AppSettings:
           this watchdog and a wedged unit is refreshed and skipped.
         """
         settings = {
-            "goto_timeout_ms": _env_int("NAV_GOTO_TIMEOUT_MS", 30000),
-            "max_retries": _env_int("NAV_MAX_RETRIES", 2),
-            "retry_backoff_base_s": _env_int("NAV_RETRY_BACKOFF_BASE_S", 3),
-            "hard_timeout_margin_s": _env_int("NAV_HARD_TIMEOUT_MARGIN_S", 15),
-            "interaction_watchdog_s": _env_int("NAV_INTERACTION_WATCHDOG_S", 240),
+            "goto_timeout_ms": _env_int(
+                "NAV_GOTO_TIMEOUT_MS", NAVIGATION_DEFAULTS["goto_timeout_ms"]
+            ),
+            "max_retries": _env_int("NAV_MAX_RETRIES", NAVIGATION_DEFAULTS["max_retries"]),
+            "retry_backoff_base_s": _env_int(
+                "NAV_RETRY_BACKOFF_BASE_S",
+                NAVIGATION_DEFAULTS["retry_backoff_base_s"],
+            ),
+            "hard_timeout_margin_s": _env_int(
+                "NAV_HARD_TIMEOUT_MARGIN_S",
+                NAVIGATION_DEFAULTS["hard_timeout_margin_s"],
+            ),
+            "interaction_watchdog_s": _env_int(
+                "NAV_INTERACTION_WATCHDOG_S",
+                NAVIGATION_DEFAULTS["interaction_watchdog_s"],
+            ),
         }
+        settings = validate_navigation_settings(settings)
 
         logger.debug(
             "Navigation settings: goto_timeout=%sms, max_retries=%s, "
@@ -408,9 +530,7 @@ class AppSettings:
         to the derived value, with a warning, rather than crashing).
         """
         base_url = (
-            (os.getenv("LLM_BASE_URL") or DEFAULT_LLM_SETTINGS["base_url"])
-            .strip()
-            .rstrip("/")
+            (os.getenv("LLM_BASE_URL") or DEFAULT_LLM_SETTINGS["base_url"]).strip().rstrip("/")
         )
         api_key = os.getenv("LLM_API_KEY") or None
         model = os.getenv("LLM_MODEL") or None

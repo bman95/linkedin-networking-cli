@@ -27,7 +27,6 @@ LOCATION_MAPPING: dict[str, str] = {
     "San Francisco Bay Area": "90000084",  # ✅ Verified
     "Greater Boston Area": "105646813",  # ✅ Verified
     "United States": "103644278",  # ✅ Verified
-
     # === MAJOR US CITIES (To verify) ===
     "New York City Metropolitan Area": "102571732",  # ❓
     "Greater Los Angeles Area": "102448103",  # ❓
@@ -60,14 +59,12 @@ LOCATION_MAPPING: dict[str, str] = {
     "Greater Detroit Area": "104571732",  # ❓
     "Greater Cincinnati Area": "104596308",  # ❓
     "Greater Milwaukee Area": "104066036",  # ❓
-
     # === CANADA ===
     "Greater Toronto Area": "101174742",  # ❓
     "Greater Vancouver Area": "104684410",  # ❓
     "Greater Montreal Area": "104363214",  # ❓
     "Calgary, Canada Area": "100406114",  # ❓
     "Ottawa, Canada Area": "104819692",  # ❓
-
     # === MEXICO & LATIN AMERICA ===
     "Mexico City Metropolitan Area": "104215913",  # ❓
     "Monterrey, Mexico Area": "105112090",  # ❓
@@ -77,7 +74,6 @@ LOCATION_MAPPING: dict[str, str] = {
     "Bogotá, Colombia": "104514075",  # ❓
     "Lima, Peru": "102736126",  # ❓
     "Santiago, Chile": "104365893",  # ❓
-
     # === EUROPE ===
     "London, United Kingdom": "102257491",  # ❓
     "Greater Paris Metropolitan Region": "105015875",  # ❓
@@ -87,14 +83,15 @@ LOCATION_MAPPING: dict[str, str] = {
     "Brussels, Belgium": "100472588",  # ❓
     "Madrid, Spain": "104506182",  # ❓
     "Barcelona, Spain": "100565514",  # ❓
-    "Zürich, Switzerland": "106693272",  # ❓ code also claimed by removed Vienna entry — verify before trusting
+    # ❓ Code was also claimed by a removed Vienna entry; verify before trusting.
+    "Zürich, Switzerland": "106693272",
     "Milan, Italy": "103350119",  # ❓
     "Rome, Italy": "103350364",  # ❓
-    "Stockholm, Sweden": "105117694",  # ❓ code also claimed by removed Lisbon entry — verify before trusting
+    # ❓ Code was also claimed by a removed Lisbon entry; verify before trusting.
+    "Stockholm, Sweden": "105117694",
     "Dublin, Ireland": "104738515",  # ❓
     "Warsaw, Poland": "105072130",  # ❓
     "Prague, Czech Republic": "104508036",  # ❓
-
     # === ASIA-PACIFIC ===
     "Singapore": "102454443",  # ❓
     "Hong Kong": "102095887",  # ❓
@@ -110,7 +107,6 @@ LOCATION_MAPPING: dict[str, str] = {
     "Jakarta, Indonesia": "102478259",  # ❓
     "Manila, Philippines": "103121230",  # ❓
     "Ho Chi Minh City, Vietnam": "102963472",  # ❓
-
     # === MIDDLE EAST & AFRICA ===
     "Dubai, United Arab Emirates": "104305776",  # ❓
     "Tel Aviv, Israel": "101620260",  # ❓
@@ -120,14 +116,12 @@ LOCATION_MAPPING: dict[str, str] = {
 # Display names for UI (ordered by region and popularity)
 LOCATION_CHOICES: list[tuple[str, str]] = [
     ("Any", ""),  # Empty string means no filter
-
     # === TOP US TECH HUBS ===
     ("San Francisco Bay Area", "90000084"),
     ("New York City Metropolitan Area", "102571732"),
     ("Greater Seattle Area", "103658393"),
     ("Greater Boston Area", "105646813"),
     ("Austin, Texas Area", "102748797"),
-
     # === OTHER MAJOR US CITIES ===
     ("Greater Los Angeles Area", "102448103"),
     ("Greater Chicago Area", "103112676"),
@@ -143,12 +137,10 @@ LOCATION_CHOICES: list[tuple[str, str]] = [
     ("Portland, Oregon Metropolitan Area", "104684891"),
     ("Greater Nashville Area", "104245995"),
     ("Greater Minneapolis-St. Paul Area", "105656822"),
-
     # === CANADA ===
     ("Greater Toronto Area", "101174742"),
     ("Greater Vancouver Area", "104684410"),
     ("Greater Montreal Area", "104363214"),
-
     # === EUROPE - MAJOR HUBS ===
     ("London, United Kingdom", "102257491"),
     ("Berlin, Germany", "106967730"),
@@ -157,7 +149,6 @@ LOCATION_CHOICES: list[tuple[str, str]] = [
     ("Dublin, Ireland", "104738515"),
     ("Stockholm, Sweden", "105117694"),
     ("Zürich, Switzerland", "106693272"),
-
     # === ASIA-PACIFIC ===
     ("Singapore", "102454443"),
     ("Hong Kong", "102095887"),
@@ -165,19 +156,19 @@ LOCATION_CHOICES: list[tuple[str, str]] = [
     ("Bangalore, India", "105214831"),
     ("Sydney, Australia", "104769905"),
     ("Seoul, South Korea", "106251556"),
-
     # === LATIN AMERICA ===
     ("Mexico City Metropolitan Area", "104215913"),
     ("São Paulo, Brazil", "104246759"),
     ("Buenos Aires, Argentina", "104099388"),
-
     # === COUNTRIES ===
     ("United States", "103644278"),
 ]
 
+
 def get_location_display_names() -> list[str]:
     """Get list of location display names for UI"""
     return [name for name, _ in LOCATION_CHOICES]
+
 
 def get_location_urn(display_name: str) -> str:
     """Get geoUrn code for a location display name"""
@@ -185,6 +176,7 @@ def get_location_urn(display_name: str) -> str:
         if name == display_name:
             return urn
     return ""
+
 
 # ============================================================================
 # NETWORK MAPPINGS (connection degree)
@@ -203,9 +195,11 @@ NETWORK_CHOICES: list[tuple[str, str]] = [
     ("1st, 2nd + 3rd degree connections", '["F","S","O"]'),
 ]
 
+
 def get_network_display_names() -> list[str]:
     """Get list of network display names for UI"""
     return [name for name, _ in NETWORK_CHOICES]
+
 
 def get_network_value(display_name: str) -> str:
     """Get network value for a display name"""
@@ -213,6 +207,7 @@ def get_network_value(display_name: str) -> str:
         if name == display_name:
             return value
     return '["F","S"]'  # Default: 1st + 2nd connections
+
 
 # ============================================================================
 # INDUSTRY MAPPINGS
@@ -288,9 +283,11 @@ INDUSTRY_CHOICES: list[tuple[str, str]] = [
     ("Retail", "27"),
 ]
 
+
 def get_industry_display_names() -> list[str]:
     """Get list of industry display names for UI"""
     return [name for name, _ in INDUSTRY_CHOICES]
+
 
 def get_industry_id(display_name: str) -> str:
     """Get industry ID for a display name"""
@@ -298,6 +295,7 @@ def get_industry_id(display_name: str) -> str:
         if name == display_name:
             return id
     return ""
+
 
 def get_industry_ids_for_multiple(display_names: list[str]) -> str:
     """
@@ -315,6 +313,7 @@ def get_industry_ids_for_multiple(display_names: list[str]) -> str:
         if id:
             ids.append(id)
     return ",".join(ids)
+
 
 # ============================================================================
 # LANGUAGE MAPPINGS (for future use)
@@ -368,6 +367,7 @@ COMMON_COMPANIES: dict[str, str] = {
 # HELPER FUNCTIONS
 # ============================================================================
 
+
 def format_ids_for_url(ids: str) -> str:
     """
     Format comma-separated IDs into LinkedIn URL format
@@ -382,20 +382,24 @@ def format_ids_for_url(ids: str) -> str:
         return ""
 
     id_list = [id.strip() for id in ids.split(",") if id.strip()]
-    formatted = ','.join([f'"{id}"' for id in id_list])
-    return f'[{formatted}]'
+    formatted = ",".join([f'"{id}"' for id in id_list])
+    return f"[{formatted}]"
+
 
 def validate_geo_urn(geo_urn: str) -> bool:
     """Validate if a geoUrn code exists in our mappings"""
     return geo_urn in [urn for _, urn in LOCATION_CHOICES if urn]
 
+
 def validate_industry_id(industry_id: str) -> bool:
     """Validate if an industry ID exists in our mappings"""
     return industry_id in [id for _, id in INDUSTRY_CHOICES if id]
 
+
 # ============================================================================
 # REVERSE LOOKUPS (for displaying saved campaigns)
 # ============================================================================
+
 
 def get_location_name_from_urn(urn: str) -> str:
     """Get human-readable location name from geoUrn"""
@@ -404,12 +408,14 @@ def get_location_name_from_urn(urn: str) -> str:
             return name
     return f"Unknown location ({urn})"
 
+
 def get_industry_name_from_id(id: str) -> str:
     """Get human-readable industry name from ID"""
     for name, code in INDUSTRY_CHOICES:
         if code == id:
             return name
     return f"Unknown industry ({id})"
+
 
 def get_network_name_from_value(value: str) -> str:
     """Get human-readable network name from value"""

@@ -97,9 +97,7 @@ async def scroll_down(page) -> None:
             stalled = 0
 
 
-async def human_type(
-    box, text: str, *, delay_min: int = 50, delay_max: int = 150
-) -> None:
+async def human_type(box, text: str, *, delay_min: int = 50, delay_max: int = 150) -> None:
     """Type ``text`` into ``box`` character-by-character like a human.
 
     Focuses the field with a short pause first, then types each key with a
@@ -198,9 +196,9 @@ async def move_to_and_click(page, element, *, click_timeout: int = 5_000) -> Non
 # are fractions of the configured (min_s, max_s) window — 0.0 == min_s,
 # 1.0 == max_s — so the three profiles together span the whole window.
 _DWELL_PROFILES = (
-    (0.25, (0.0, 0.35)),   # quick scan
+    (0.25, (0.0, 0.35)),  # quick scan
     (0.55, (0.30, 0.70)),  # normal read
-    (0.20, (0.65, 1.0)),   # careful read
+    (0.20, (0.65, 1.0)),  # careful read
 )
 
 
@@ -285,9 +283,7 @@ async def _is_true_limit(modal) -> bool:
         return True
 
     # Fallback by heading text (in case they change the icon)
-    header_el = (
-        await modal.query_selector(", ".join(header_css)) if header_css else None
-    )
+    header_el = await modal.query_selector(", ".join(header_css)) if header_css else None
     header = (await header_el.inner_text()).strip().lower() if header_el else ""
 
     true_texts = {

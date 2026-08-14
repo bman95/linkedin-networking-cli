@@ -53,6 +53,11 @@ from .workers import WorkerGuardMixin
 logger = get_logger(__name__)
 
 
+async def _await_run_body(body: Callable[[], Awaitable[dict]]) -> dict:
+    """Turn the general Awaitable contract into asyncio.run's coroutine input."""
+    return await body()
+
+
 @dataclass(frozen=True)
 class RunSpec:
     """One requested automation run, as the host screen defines it.
@@ -383,7 +388,7 @@ class AutomationRunPanel(WorkerGuardMixin, Vertical):
     @work(thread=True, exclusive=True, group="run")
     def _run_worker(self, app: App, spec: RunSpec) -> None:
         try:
-            result = asyncio.run(spec.body())
+            result: dict = asyncio.run(_await_run_body(spec.body))
         except Exception as exc:  # any automation failure → friendly stop
             self.marshal(app, self._finish, spec, None, exc)
             return
@@ -428,8 +433,7 @@ class AutomationRunPanel(WorkerGuardMixin, Vertical):
             if status == "success" and self._stop_requested:
                 log.write(spec.render(result or {}))
                 self.set_status(
-                    "Done — the run finished before the stop took effect. "
-                    "Press esc to return.",
+                    "Done — the run finished before the stop took effect. Press esc to return.",
                     "good",
                 )
                 return
@@ -445,6 +449,15 @@ class AutomationRunPanel(WorkerGuardMixin, Vertical):
                     "Stopped early to protect the account. Press esc to return.",
                     "error",
                 )
+                return
+            if status in {"failed", "partial_success"}:
+                log.write(spec.render(result or {}))
+                message = (
+                    "Run failed. Press esc to return."
+                    if status == "failed"
+                    else "Run completed with failures. Press esc to return."
+                )
+                self.set_status(message, "error")
                 return
             if status == "cancelled":
                 # A user-requested stop (issue #43) renders like a completion,

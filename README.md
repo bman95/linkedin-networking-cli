@@ -166,7 +166,13 @@ docker build -t linkedin-networking-cli .
 
 # Run (interactive)
 docker run --rm -it \
+  -v linkedin-networking-data:/home/appuser/.linkedin-networking-cli \
   -e LINKEDIN_EMAIL="your-linkedin-email@example.com" \
   -e LINKEDIN_PASSWORD="your-password" \
   linkedin-networking-cli
 ```
+
+The named volume preserves the SQLite database, browser login state, settings,
+and logs across disposable container runs. The image uses its installed
+Playwright Chromium build in headless mode by default; override `HEADLESS` only
+when the container has a working display server.

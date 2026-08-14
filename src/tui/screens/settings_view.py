@@ -183,9 +183,7 @@ class SettingsScreen(BaseScreen):
         used_week: int | None = None
         if self._db_manager is not None:
             try:
-                used_today = self._db_manager.get_daily_connection_count(
-                    date.today().isoformat()
-                )
+                used_today = self._db_manager.get_daily_connection_count(date.today().isoformat())
                 used_week = self._db_manager.get_weekly_connection_count()
             except Exception:
                 logger.debug("Could not read connection counts", exc_info=True)
@@ -305,16 +303,27 @@ class SettingsScreen(BaseScreen):
                 return None, (f"{label} must be a whole number.", f"#{input_id}")
 
         checks = (
-            (values["connection_delay_min"] < 0,
-             "Connection Delay Min cannot be negative.", "#field-delay-min"),
-            (values["connection_delay_max"] < values["connection_delay_min"],
-             "Connection Delay Max must be ≥ the minimum.", "#field-delay-max"),
-            (values["daily_connection_limit"] < 1,
-             "Default Daily Limit must be at least 1.", "#field-daily-fallback"),
-            (values["connection_cooldown"] < 0,
-             "Inter-session Cooldown cannot be negative.", "#field-cooldown"),
-            (values["search_limit"] < 1,
-             "Search Limit must be at least 1.", "#field-search-limit"),
+            (
+                values["connection_delay_min"] < 0,
+                "Connection Delay Min cannot be negative.",
+                "#field-delay-min",
+            ),
+            (
+                values["connection_delay_max"] < values["connection_delay_min"],
+                "Connection Delay Max must be ≥ the minimum.",
+                "#field-delay-max",
+            ),
+            (
+                values["daily_connection_limit"] < 1,
+                "Default Daily Limit must be at least 1.",
+                "#field-daily-fallback",
+            ),
+            (
+                values["connection_cooldown"] < 0,
+                "Inter-session Cooldown cannot be negative.",
+                "#field-cooldown",
+            ),
+            (values["search_limit"] < 1, "Search Limit must be at least 1.", "#field-search-limit"),
         )
         for failed, message, selector in checks:
             if failed:

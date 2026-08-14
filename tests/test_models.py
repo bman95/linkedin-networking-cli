@@ -26,6 +26,7 @@ from database.models import (
 # Campaign Model Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestCampaignModel:
     """Test Campaign model."""
@@ -99,9 +100,7 @@ class TestCampaignModel:
         assert sample_campaign.id is not None
 
         # Retrieve
-        campaign = db_session.exec(
-            select(Campaign).where(Campaign.name == "Test Campaign")
-        ).first()
+        campaign = db_session.exec(select(Campaign).where(Campaign.name == "Test Campaign")).first()
 
         assert campaign is not None
         assert campaign.name == "Test Campaign"
@@ -129,6 +128,7 @@ class TestCampaignModel:
 # Contact Model Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestContactModel:
     """Test Contact model."""
@@ -136,9 +136,7 @@ class TestContactModel:
     def test_create_contact_with_required_fields(self):
         """Test creating contact with only required fields."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         assert contact.name == "John Doe"
         assert contact.profile_url == "https://linkedin.com/in/johndoe"
@@ -147,9 +145,7 @@ class TestContactModel:
     def test_contact_default_values(self):
         """Test that contact has correct default values."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         assert contact.status == "found"
         assert contact.contact_info == "{}"
@@ -170,9 +166,7 @@ class TestContactModel:
     def test_contact_timestamps(self):
         """Test that contact has created_at timestamp."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         assert isinstance(contact.created_at, datetime)
         assert contact.updated_at is None
@@ -180,9 +174,7 @@ class TestContactModel:
     def test_contact_get_contact_info_empty(self):
         """Test getting contact info when empty."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         info = contact.get_contact_info()
         assert isinstance(info, dict)
@@ -194,7 +186,7 @@ class TestContactModel:
             campaign_id=1,
             name="John Doe",
             profile_url="https://linkedin.com/in/johndoe",
-            contact_info='{"email": "john@example.com", "phone": "555-1234"}'
+            contact_info='{"email": "john@example.com", "phone": "555-1234"}',
         )
         info = contact.get_contact_info()
         assert info["email"] == "john@example.com"
@@ -203,30 +195,20 @@ class TestContactModel:
     def test_contact_set_contact_info(self):
         """Test setting contact info."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
-        contact.set_contact_info({
-            "email": "john@example.com",
-            "phone": "555-1234",
-            "linkedin": "johndoe"
-        })
+        contact.set_contact_info(
+            {"email": "john@example.com", "phone": "555-1234", "linkedin": "johndoe"}
+        )
         assert '"email": "john@example.com"' in contact.contact_info
         assert '"phone": "555-1234"' in contact.contact_info
 
     def test_contact_get_set_contact_info_round_trip(self):
         """Test setting and getting contact info maintains data."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
-        original_info = {
-            "email": "john@example.com",
-            "phone": "555-1234",
-            "twitter": "@johndoe"
-        }
+        original_info = {"email": "john@example.com", "phone": "555-1234", "twitter": "@johndoe"}
         contact.set_contact_info(original_info)
         retrieved_info = contact.get_contact_info()
         assert retrieved_info == original_info
@@ -237,7 +219,7 @@ class TestContactModel:
             campaign_id=1,
             name="John Doe",
             profile_url="https://linkedin.com/in/johndoe",
-            contact_info="invalid json"
+            contact_info="invalid json",
         )
         info = contact.get_contact_info()
         assert isinstance(info, dict)
@@ -261,9 +243,7 @@ class TestContactModel:
         assert sample_contact.id is not None
 
         # Retrieve
-        contact = db_session.exec(
-            select(Contact).where(Contact.name == "John Doe")
-        ).first()
+        contact = db_session.exec(select(Contact).where(Contact.name == "John Doe")).first()
 
         assert contact is not None
         assert contact.name == "John Doe"
@@ -276,7 +256,7 @@ class TestContactModel:
             campaign_id=1,
             name="John Doe",
             profile_url="https://linkedin.com/in/johndoe",
-            status=status
+            status=status,
         )
         assert contact.status == status
 
@@ -284,6 +264,7 @@ class TestContactModel:
 # ============================================================================
 # ContactStatus Enum Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestContactStatusEnum:
@@ -360,9 +341,11 @@ class TestContactStatusEnum:
         db_session.commit()
         db_session.refresh(contact)
         assert contact.status == "found"
-        raw = db_session.connection().exec_driver_sql(
-            "SELECT status FROM contact WHERE id = ?", (contact.id,)
-        ).fetchone()
+        raw = (
+            db_session.connection()
+            .exec_driver_sql("SELECT status FROM contact WHERE id = ?", (contact.id,))
+            .fetchone()
+        )
         assert raw[0] == "found"
 
 
@@ -370,16 +353,14 @@ class TestContactStatusEnum:
 # Analytics Model Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestAnalyticsModel:
     """Test Analytics model."""
 
     def test_create_analytics_with_required_fields(self):
         """Test creating analytics with required fields."""
-        analytics = Analytics(
-            campaign_id=1,
-            date="2025-01-15"
-        )
+        analytics = Analytics(campaign_id=1, date="2025-01-15")
         assert analytics.campaign_id == 1
         assert analytics.date == "2025-01-15"
 
@@ -420,7 +401,7 @@ class TestAnalyticsModel:
             date="2025-01-15",
             connections_sent=10,
             connections_accepted=3,
-            response_rate=30.0
+            response_rate=30.0,
         )
         db_session.add(analytics)
         db_session.commit()
@@ -466,16 +447,14 @@ class TestAnalyticsModel:
 # Settings Model Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestSettingsModel:
     """Test Settings model."""
 
     def test_create_settings_with_required_fields(self):
         """Test creating settings with required fields."""
-        settings = Settings(
-            key="daily_limit",
-            value="20"
-        )
+        settings = Settings(key="daily_limit", value="20")
         assert settings.key == "daily_limit"
         assert settings.value == "20"
 
@@ -494,11 +473,7 @@ class TestSettingsModel:
 
     def test_settings_in_database(self, db_session):
         """Test saving and retrieving settings from database."""
-        settings = Settings(
-            key="daily_limit",
-            value="20",
-            description="Daily connection limit"
-        )
+        settings = Settings(key="daily_limit", value="20", description="Daily connection limit")
         db_session.add(settings)
         db_session.commit()
         db_session.refresh(settings)
@@ -507,9 +482,7 @@ class TestSettingsModel:
         assert settings.id is not None
 
         # Retrieve
-        retrieved = db_session.exec(
-            select(Settings).where(Settings.key == "daily_limit")
-        ).first()
+        retrieved = db_session.exec(select(Settings).where(Settings.key == "daily_limit")).first()
 
         assert retrieved is not None
         assert retrieved.value == "20"
@@ -533,6 +506,7 @@ class TestSettingsModel:
 # ============================================================================
 # DailyConnectionCount Model Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestDailyConnectionCountModel:
@@ -566,9 +540,7 @@ class TestDailyConnectionCountModel:
         assert row.id is not None
 
         retrieved = db_session.exec(
-            select(DailyConnectionCount).where(
-                DailyConnectionCount.date == "2025-01-15"
-            )
+            select(DailyConnectionCount).where(DailyConnectionCount.date == "2025-01-15")
         ).first()
         assert retrieved is not None
         assert retrieved.count == 3
@@ -589,6 +561,7 @@ class TestDailyConnectionCountModel:
 # Model Relationships and Integration Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestModelRelationships:
     """Test relationships between models."""
@@ -606,15 +579,13 @@ class TestModelRelationships:
             contact = Contact(
                 campaign_id=campaign.id,
                 name=f"Contact {i}",
-                profile_url=f"https://linkedin.com/in/contact{i}"
+                profile_url=f"https://linkedin.com/in/contact{i}",
             )
             db_session.add(contact)
         db_session.commit()
 
         # Query contacts for campaign
-        contacts = db_session.exec(
-            select(Contact).where(Contact.campaign_id == campaign.id)
-        ).all()
+        contacts = db_session.exec(select(Contact).where(Contact.campaign_id == campaign.id)).all()
 
         assert len(contacts) == 3
 
@@ -629,9 +600,7 @@ class TestModelRelationships:
         # Create multiple analytics entries
         for i in range(7):  # 7 days of analytics
             analytics = Analytics(
-                campaign_id=campaign.id,
-                date=f"2025-01-{i+1:02d}",
-                connections_sent=10
+                campaign_id=campaign.id, date=f"2025-01-{i + 1:02d}", connections_sent=10
             )
             db_session.add(analytics)
         db_session.commit()
@@ -653,9 +622,7 @@ class TestModelRelationships:
 
         # Create contact
         contact = Contact(
-            campaign_id=campaign_id,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=campaign_id, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         db_session.add(contact)
         db_session.commit()
@@ -678,6 +645,7 @@ class TestModelRelationships:
 # Edge Cases and Data Validation
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestModelEdgeCases:
     """Test edge cases and boundary conditions."""
@@ -698,18 +666,14 @@ class TestModelEdgeCases:
         contact = Contact(
             campaign_id=1,
             name="José María O'Brien-Smith",
-            profile_url="https://linkedin.com/in/jose"
+            profile_url="https://linkedin.com/in/jose",
         )
         assert contact.name == "José María O'Brien-Smith"
 
     def test_contact_with_very_long_url(self):
         """Test contact with very long profile URL."""
         long_url = "https://linkedin.com/in/" + "a" * 500
-        contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url=long_url
-        )
+        contact = Contact(campaign_id=1, name="John Doe", profile_url=long_url)
         assert contact.profile_url == long_url
 
     def test_analytics_with_zero_values(self):
@@ -721,7 +685,7 @@ class TestModelEdgeCases:
             connections_accepted=0,
             connections_declined=0,
             response_rate=0.0,
-            acceptance_rate=0.0
+            acceptance_rate=0.0,
         )
         assert analytics.connections_sent == 0
         assert analytics.response_rate == 0.0
@@ -729,10 +693,7 @@ class TestModelEdgeCases:
     def test_settings_with_json_value(self):
         """Test settings can store JSON as string value."""
         json_value = '{"key1": "value1", "key2": 123}'
-        settings = Settings(
-            key="json_config",
-            value=json_value
-        )
+        settings = Settings(key="json_config", value=json_value)
         assert settings.value == json_value
         # Should be parseable
         parsed = json.loads(settings.value)
@@ -741,17 +702,12 @@ class TestModelEdgeCases:
     def test_contact_info_with_nested_json(self):
         """Test contact info can store nested JSON."""
         contact = Contact(
-            campaign_id=1,
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
+            campaign_id=1, name="John Doe", profile_url="https://linkedin.com/in/johndoe"
         )
         nested_info = {
             "email": "john@example.com",
-            "social": {
-                "twitter": "@johndoe",
-                "github": "johndoe"
-            },
-            "tags": ["engineer", "python", "ai"]
+            "social": {"twitter": "@johndoe", "github": "johndoe"},
+            "tags": ["engineer", "python", "ai"],
         }
         contact.set_contact_info(nested_info)
         retrieved = contact.get_contact_info()

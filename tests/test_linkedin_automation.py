@@ -20,6 +20,7 @@ from database.models import Campaign, Contact
 # LinkedInAutomation Initialization Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestLinkedInAutomationInit:
     """Test LinkedInAutomation initialization."""
@@ -45,16 +46,14 @@ class TestLinkedInAutomationInit:
 # URL Building Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestSearchParamsBuilding:
     """Test search parameter building."""
 
     def test_build_search_params_with_keywords(self, mock_linkedin_automation):
         """Test building search params with keywords."""
-        campaign = Campaign(
-            name="Test",
-            keywords="software engineer"
-        )
+        campaign = Campaign(name="Test", keywords="software engineer")
 
         params = mock_linkedin_automation._build_search_params(campaign)
 
@@ -63,10 +62,7 @@ class TestSearchParamsBuilding:
 
     def test_build_search_params_with_location(self, mock_linkedin_automation):
         """Test building search params with location."""
-        campaign = Campaign(
-            name="Test",
-            geo_urn="90000084"
-        )
+        campaign = Campaign(name="Test", geo_urn="90000084")
 
         params = mock_linkedin_automation._build_search_params(campaign)
 
@@ -75,10 +71,7 @@ class TestSearchParamsBuilding:
 
     def test_build_search_params_with_industries(self, mock_linkedin_automation):
         """Test building search params with industries."""
-        campaign = Campaign(
-            name="Test",
-            industry_ids="4,6,96"
-        )
+        campaign = Campaign(name="Test", industry_ids="4,6,96")
 
         params = mock_linkedin_automation._build_search_params(campaign)
 
@@ -86,10 +79,7 @@ class TestSearchParamsBuilding:
 
     def test_build_search_params_with_network(self, mock_linkedin_automation):
         """Test building search params with network filter."""
-        campaign = Campaign(
-            name="Test",
-            network='["F"]'
-        )
+        campaign = Campaign(name="Test", network='["F"]')
 
         params = mock_linkedin_automation._build_search_params(campaign)
 
@@ -102,7 +92,7 @@ class TestSearchParamsBuilding:
             keywords="software engineer",
             geo_urn="90000084",
             industry_ids="4,6",
-            network='["F","S"]'
+            network='["F","S"]',
         )
 
         params = mock_linkedin_automation._build_search_params(campaign)
@@ -115,10 +105,7 @@ class TestSearchParamsBuilding:
 
     def test_build_search_params_url_encodes_keywords(self, mock_linkedin_automation):
         """Test that keywords are URL encoded."""
-        campaign = Campaign(
-            name="Test",
-            keywords="software & data engineer"
-        )
+        campaign = Campaign(name="Test", keywords="software & data engineer")
 
         params = mock_linkedin_automation._build_search_params(campaign)
 
@@ -138,9 +125,7 @@ class TestSearchParamsBuilding:
         # The whole value was percent-encoded into the wrapper.
         assert 'geoUrn=["90000084%22%5D%26evil%3D1%26x%3D%5B%22"]' in params
 
-    def test_build_search_params_percent_encodes_malformed_network(
-        self, mock_linkedin_automation
-    ):
+    def test_build_search_params_percent_encodes_malformed_network(self, mock_linkedin_automation):
         """A network filter not matching the ["F","S"] shape is encoded whole."""
         campaign = Campaign(name="Test", network='["F"]&evil=1')
 
@@ -149,9 +134,7 @@ class TestSearchParamsBuilding:
         assert "&evil=1" not in params
         assert "network=%5B%22F%22%5D%26evil%3D1" in params
 
-    def test_build_search_params_keeps_wellformed_network(
-        self, mock_linkedin_automation
-    ):
+    def test_build_search_params_keeps_wellformed_network(self, mock_linkedin_automation):
         campaign = Campaign(name="Test", network='["F","S"]')
 
         params = mock_linkedin_automation._build_search_params(campaign)
@@ -162,6 +145,7 @@ class TestSearchParamsBuilding:
 # ============================================================================
 # Profile Extraction Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestProfileExtraction:
@@ -211,6 +195,7 @@ class TestProfileExtraction:
 # Login Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestLogin:
     """Test login functionality."""
@@ -233,9 +218,7 @@ class TestLogin:
         assert mock_page.fill.call_count == 0
 
     @pytest.mark.asyncio
-    async def test_existing_session_url_only_no_landmark_needed(
-        self, mock_linkedin_automation
-    ):
+    async def test_existing_session_url_only_no_landmark_needed(self, mock_linkedin_automation):
         """A non-login feed URL is 'already logged in' WITHOUT a nav landmark.
 
         Login detection is URL-only: an unauthenticated session is always
@@ -259,9 +242,7 @@ class TestLogin:
         assert result is True
         assert mock_linkedin_automation.is_authenticated is True
         # Never fell through to /login for a session that was actually live.
-        assert all(
-            "/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list
-        )
+        assert all("/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list)
         # No credentials entered.
         assert mock_page.fill.call_count == 0
 
@@ -281,22 +262,16 @@ class TestLogin:
         mock_page.goto = AsyncMock()
         mock_page.url = "https://www.linkedin.com/authwall"
 
-        with patch(
-            "automation.linkedin.capture_error_context", new=AsyncMock()
-        ) as cap:
+        with patch("automation.linkedin.capture_error_context", new=AsyncMock()) as cap:
             with pytest.raises(CaptchaDetectedException):
                 await mock_linkedin_automation.login()
         cap.assert_awaited()
         assert cap.await_args.args[1] == "login_feed_probe_challenge"
         # Never routed to the login page after a challenge.
-        assert all(
-            "/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list
-        )
+        assert all("/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list)
 
     @pytest.mark.asyncio
-    async def test_feed_probe_checkpoint_defers_to_login_redirect(
-        self, mock_linkedin_automation
-    ):
+    async def test_feed_probe_checkpoint_defers_to_login_redirect(self, mock_linkedin_automation):
         """A /checkpoint landing is login-in-progress, not a CAPTCHA abort.
 
         Regression for issue #16 P1: LinkedIn's routine login verification/2FA
@@ -311,17 +286,19 @@ class TestLogin:
         mock_page.goto = AsyncMock()
         mock_page.url = "https://www.linkedin.com/checkpoint/challenge/"
 
-        with patch.object(
-            mock_linkedin_automation.settings,
-            "get_browser_settings",
-            return_value={"headless": False},
-        ), patch.object(
-            mock_linkedin_automation,
-            "_wait_for_login_redirect",
-            new=AsyncMock(),
-        ) as redirect, patch(
-            "automation.linkedin.capture_error_context", new=AsyncMock()
-        ) as cap:
+        with (
+            patch.object(
+                mock_linkedin_automation.settings,
+                "get_browser_settings",
+                return_value={"headless": False},
+            ),
+            patch.object(
+                mock_linkedin_automation,
+                "_wait_for_login_redirect",
+                new=AsyncMock(),
+            ) as redirect,
+            patch("automation.linkedin.capture_error_context", new=AsyncMock()) as cap,
+        ):
             result = await mock_linkedin_automation.login()
 
         assert result is True
@@ -329,18 +306,12 @@ class TestLogin:
         # Handed off to the redirect-confirmation logic instead of aborting.
         redirect.assert_awaited_once()
         # No CAPTCHA evidence bundle was captured: this is not treated as a block.
-        assert all(
-            c.args[1] != "login_feed_probe_challenge" for c in cap.await_args_list
-        )
+        assert all(c.args[1] != "login_feed_probe_challenge" for c in cap.await_args_list)
         # The checkpoint step was never discarded by a re-route to /login.
-        assert all(
-            "/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list
-        )
+        assert all("/login" not in str(c.args[0]) for c in mock_page.goto.await_args_list)
 
     @pytest.mark.asyncio
-    async def test_feed_probe_checkpoint_headless_fails_fast(
-        self, mock_linkedin_automation
-    ):
+    async def test_feed_probe_checkpoint_headless_fails_fast(self, mock_linkedin_automation):
         """A /checkpoint under headless fails fast instead of hanging 10 minutes.
 
         A checkpoint needs a human to complete the verification in a visible
@@ -355,15 +326,18 @@ class TestLogin:
         mock_page.goto = AsyncMock()
         mock_page.url = "https://www.linkedin.com/checkpoint/challenge/"
 
-        with patch.object(
-            mock_linkedin_automation.settings,
-            "get_browser_settings",
-            return_value={"headless": True},
-        ), patch.object(
-            mock_linkedin_automation,
-            "_wait_for_login_redirect",
-            new=AsyncMock(),
-        ) as redirect:
+        with (
+            patch.object(
+                mock_linkedin_automation.settings,
+                "get_browser_settings",
+                return_value={"headless": True},
+            ),
+            patch.object(
+                mock_linkedin_automation,
+                "_wait_for_login_redirect",
+                new=AsyncMock(),
+            ) as redirect,
+        ):
             with pytest.raises(LoginFailedException):
                 await mock_linkedin_automation.login()
 
@@ -372,9 +346,7 @@ class TestLogin:
         assert mock_linkedin_automation.is_authenticated is False
 
     @pytest.mark.asyncio
-    async def test_manual_login_preserves_typed_challenge(
-        self, mock_linkedin_automation
-    ):
+    async def test_manual_login_preserves_typed_challenge(self, mock_linkedin_automation):
         """Manual login surfaces a challenge as its typed self, not a timeout.
 
         The DOM-backed confirmation can now raise CaptchaDetectedException; the
@@ -392,28 +364,28 @@ class TestLogin:
         # Feed probe lands on /login (a wall) -> proceed to authenticate.
         mock_page.url = "https://www.linkedin.com/login"
 
-        with patch.object(
-            AppSettings, "linkedin_email", new_callable=PropertyMock, return_value=""
-        ), patch.object(
-            AppSettings, "linkedin_password", new_callable=PropertyMock, return_value=""
-        ), patch.object(
-            mock_linkedin_automation.settings,
-            "get_browser_settings",
-            return_value={"headless": False},
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ), patch.object(
-            mock_linkedin_automation,
-            "_wait_for_login_redirect",
-            new=AsyncMock(side_effect=CaptchaDetectedException("wall")),
+        with (
+            patch.object(AppSettings, "linkedin_email", new_callable=PropertyMock, return_value=""),
+            patch.object(
+                AppSettings, "linkedin_password", new_callable=PropertyMock, return_value=""
+            ),
+            patch.object(
+                mock_linkedin_automation.settings,
+                "get_browser_settings",
+                return_value={"headless": False},
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+            patch.object(
+                mock_linkedin_automation,
+                "_wait_for_login_redirect",
+                new=AsyncMock(side_effect=CaptchaDetectedException("wall")),
+            ),
         ):
             with pytest.raises(CaptchaDetectedException):
                 await mock_linkedin_automation.login()
 
     @pytest.mark.asyncio
-    async def test_login_preserves_unexpected_landing(
-        self, mock_linkedin_automation
-    ):
+    async def test_login_preserves_unexpected_landing(self, mock_linkedin_automation):
         """A soft-block wrong landing during login keeps its typed self.
 
         confirm_logged_in_dom raises UnexpectedLandingException when the URL
@@ -434,21 +406,28 @@ class TestLogin:
         mock_page.goto = AsyncMock()
         mock_page.url = "https://www.linkedin.com/login"
 
-        with patch.object(
-            AppSettings, "linkedin_email", new_callable=PropertyMock,
-            return_value="user@example.com",
-        ), patch.object(
-            AppSettings, "linkedin_password", new_callable=PropertyMock,
-            return_value="secret",
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ), patch.object(
-            mock_linkedin_automation,
-            "_wait_for_login_redirect",
-            new=AsyncMock(
-                side_effect=UnexpectedLandingException(
-                    "soft block", reason="login_landmark_missing"
-                )
+        with (
+            patch.object(
+                AppSettings,
+                "linkedin_email",
+                new_callable=PropertyMock,
+                return_value="user@example.com",
+            ),
+            patch.object(
+                AppSettings,
+                "linkedin_password",
+                new_callable=PropertyMock,
+                return_value="secret",
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+            patch.object(
+                mock_linkedin_automation,
+                "_wait_for_login_redirect",
+                new=AsyncMock(
+                    side_effect=UnexpectedLandingException(
+                        "soft block", reason="login_landmark_missing"
+                    )
+                ),
             ),
         ):
             with pytest.raises(UnexpectedLandingException):
@@ -512,6 +491,7 @@ class TestLogin:
 # Search Location Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestSearchLocation:
     """Test location search via the search filter UI."""
@@ -565,6 +545,7 @@ class TestSearchLocation:
 # Search Profiles Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestSearchProfiles:
     """Test profile searching."""
@@ -583,10 +564,7 @@ class TestSearchProfiles:
     @pytest.mark.asyncio
     async def test_search_profiles_with_results(self, mock_linkedin_automation):
         """Test searching profiles returns results."""
-        campaign = Campaign(
-            name="Test",
-            keywords="software engineer"
-        )
+        campaign = Campaign(name="Test", keywords="software engineer")
 
         # Mock profile elements
         mock_element = AsyncMock()
@@ -596,15 +574,14 @@ class TestSearchProfiles:
         mock_profile = LinkedInProfile(
             name="John Doe",
             profile_url="https://linkedin.com/in/johndoe",
-            headline="Software Engineer"
+            headline="Software Engineer",
         )
 
-        with patch.object(
-            mock_linkedin_automation,
-            '_extract_profile_info',
-            return_value=mock_profile
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch.object(
+                mock_linkedin_automation, "_extract_profile_info", return_value=mock_profile
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             profiles = await mock_linkedin_automation.search_profiles(campaign, limit=10)
 
@@ -622,22 +599,16 @@ class TestSearchProfiles:
         def progress_callback(message):
             callback_calls.append(message)
 
-        with patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ):
+        with patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
             await mock_linkedin_automation.search_profiles(
-                campaign,
-                limit=10,
-                progress_callback=progress_callback
+                campaign, limit=10, progress_callback=progress_callback
             )
 
         assert len(callback_calls) > 0
         assert any("Starting profile search" in call for call in callback_calls)
 
     @pytest.mark.asyncio
-    async def test_search_profiles_captcha_stops_and_raises(
-        self, mock_linkedin_automation
-    ):
+    async def test_search_profiles_captcha_stops_and_raises(self, mock_linkedin_automation):
         """Parity with search_and_connect: an inline CAPTCHA on the results
         page must stop the walk and raise, not be misread as 'no profiles'."""
         from exceptions import CaptchaDetectedException
@@ -645,9 +616,7 @@ class TestSearchProfiles:
         campaign = Campaign(name="Test")
         mock_linkedin_automation.page.query_selector_all = AsyncMock(return_value=[])
 
-        with patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=True)
-        ):
+        with patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=True)):
             with pytest.raises(CaptchaDetectedException):
                 await mock_linkedin_automation.search_profiles(campaign, limit=10)
 
@@ -661,6 +630,7 @@ class TestSearchProfiles:
 # Context Manager Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestContextManager:
     """Test async context manager functionality."""
@@ -670,7 +640,7 @@ class TestContextManager:
         """Test that entering context manager starts browser."""
         automation = LinkedInAutomation(db_manager, app_settings)
 
-        with patch.object(automation, 'start_browser', new_callable=AsyncMock) as mock_start:
+        with patch.object(automation, "start_browser", new_callable=AsyncMock) as mock_start:
             async with automation:
                 mock_start.assert_called_once()
 
@@ -679,8 +649,8 @@ class TestContextManager:
         """Test that exiting context manager closes browser."""
         automation = LinkedInAutomation(db_manager, app_settings)
 
-        with patch.object(automation, 'start_browser', new_callable=AsyncMock):
-            with patch.object(automation, 'close_browser', new_callable=AsyncMock) as mock_close:
+        with patch.object(automation, "start_browser", new_callable=AsyncMock):
+            with patch.object(automation, "close_browser", new_callable=AsyncMock) as mock_close:
                 async with automation:
                     pass
                 mock_close.assert_called_once()
@@ -730,10 +700,8 @@ class TestContextManager:
         automation = LinkedInAutomation(db_manager, app_settings)
         automation.is_authenticated = True
 
-        with patch.object(automation, 'start_browser', new_callable=AsyncMock):
-            with patch.object(
-                automation, 'close_browser', new_callable=AsyncMock
-            ) as mock_close:
+        with patch.object(automation, "start_browser", new_callable=AsyncMock):
+            with patch.object(automation, "close_browser", new_callable=AsyncMock) as mock_close:
                 with pytest.raises(CaptchaDetectedException):
                     async with automation:
                         raise CaptchaDetectedException("checkpoint")
@@ -750,10 +718,8 @@ class TestContextManager:
         automation = LinkedInAutomation(db_manager, app_settings)
         automation.is_authenticated = True
 
-        with patch.object(automation, 'start_browser', new_callable=AsyncMock):
-            with patch.object(
-                automation, 'close_browser', new_callable=AsyncMock
-            ) as mock_close:
+        with patch.object(automation, "start_browser", new_callable=AsyncMock):
+            with patch.object(automation, "close_browser", new_callable=AsyncMock) as mock_close:
                 with pytest.raises(RuntimeError):
                     async with automation:
                         raise RuntimeError("unrelated failure")
@@ -765,6 +731,7 @@ class TestContextManager:
 # ============================================================================
 # Browser Hardening Tests (navigator.webdriver / AutomationControlled)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestBrowserHardening:
@@ -790,18 +757,18 @@ class TestBrowserHardening:
 
         playwright = AsyncMock()
         playwright.chromium.launch = AsyncMock(return_value=browser)
-        playwright.chromium.launch_persistent_context = AsyncMock(
-            return_value=context
-        )
+        playwright.chromium.launch_persistent_context = AsyncMock(return_value=context)
         playwright.stop = AsyncMock()
 
         starter = AsyncMock(return_value=playwright)
-        monkeypatch.setattr(
-            linkedin_module, "async_playwright", lambda: AsyncMock(start=starter)
-        )
-        monkeypatch.setattr(
-            linkedin_module, "force_close_chrome", lambda *a, **k: None
-        )
+        monkeypatch.setattr(linkedin_module, "async_playwright", lambda: AsyncMock(start=starter))
+        monkeypatch.setattr(linkedin_module, "force_close_chrome", lambda *a, **k: None)
+        # Browser-hardening tests exercise launch arguments, not the lock
+        # primitive itself (covered exhaustively by TestBrowserProfileLock).
+        # Stub both ends so every test remains isolated when transient launches
+        # also acquire the account-wide lock.
+        monkeypatch.setattr(linkedin_module, "acquire_profile_lock", Mock())
+        monkeypatch.setattr(linkedin_module, "release_profile_lock", Mock())
         return playwright, browser, context
 
     @pytest.mark.asyncio
@@ -822,15 +789,38 @@ class TestBrowserHardening:
         assert self.AUTOMATION_ARG in args
 
     @pytest.mark.asyncio
+    async def test_transient_launch_acquires_and_releases_account_lock(
+        self, db_manager, app_settings, monkeypatch, tmp_path
+    ):
+        """Bundled Chromium must not bypass cross-process account exclusion."""
+        from automation import linkedin as linkedin_module
+
+        monkeypatch.setenv("PLAYWRIGHT_BROWSER_CHANNEL", "none")
+        monkeypatch.delenv("PLAYWRIGHT_BROWSER_EXECUTABLE", raising=False)
+        app_settings.app_dir = tmp_path
+        playwright, browser, context = self._patched_playwright(monkeypatch)
+        acquire = linkedin_module.acquire_profile_lock
+        release = linkedin_module.release_profile_lock
+
+        automation = LinkedInAutomation(db_manager, app_settings)
+        await automation.start_browser()
+
+        user_data_dir = app_settings.get_browser_settings()["user_data_dir"]
+        acquire.assert_called_once_with(user_data_dir, automation._lock_token)
+        assert automation._locked_user_data_dir == user_data_dir
+        playwright.chromium.launch_persistent_context.assert_not_called()
+
+        await automation.close_browser()
+        release.assert_called_once_with(user_data_dir, automation._lock_token)
+
+    @pytest.mark.asyncio
     async def test_persistent_launch_includes_automation_arg(
         self, db_manager, app_settings, monkeypatch
     ):
         """The persistent-context launch carries the AutomationControlled flag."""
         monkeypatch.setenv("PLAYWRIGHT_BROWSER_CHANNEL", "chrome")
 
-        playwright, browser, context = self._patched_playwright(
-            monkeypatch, persistent_pages=[]
-        )
+        playwright, browser, context = self._patched_playwright(monkeypatch, persistent_pages=[])
 
         automation = LinkedInAutomation(db_manager, app_settings)
         await automation.start_browser()
@@ -839,9 +829,7 @@ class TestBrowserHardening:
         assert self.AUTOMATION_ARG in kwargs["args"]
 
     @pytest.mark.asyncio
-    async def test_init_script_registered_on_context(
-        self, db_manager, app_settings, monkeypatch
-    ):
+    async def test_init_script_registered_on_context(self, db_manager, app_settings, monkeypatch):
         """A navigator.webdriver mask is registered at the context level."""
         monkeypatch.setenv("PLAYWRIGHT_BROWSER_CHANNEL", "none")
         monkeypatch.delenv("PLAYWRIGHT_BROWSER_EXECUTABLE", raising=False)
@@ -921,12 +909,8 @@ class TestBrowserHardening:
         playwright.stop = AsyncMock()
 
         starter = AsyncMock(return_value=playwright)
-        monkeypatch.setattr(
-            linkedin_module, "async_playwright", lambda: AsyncMock(start=starter)
-        )
-        monkeypatch.setattr(
-            linkedin_module, "force_close_chrome", lambda *a, **k: None
-        )
+        monkeypatch.setattr(linkedin_module, "async_playwright", lambda: AsyncMock(start=starter))
+        monkeypatch.setattr(linkedin_module, "force_close_chrome", lambda *a, **k: None)
 
         automation = LinkedInAutomation(db_manager, app_settings)
         await automation.start_browser()
@@ -939,6 +923,7 @@ class TestBrowserHardening:
 # ============================================================================
 # Fingerprint Consistency Tests (locale / timezone / user-agent on context)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestFingerprintConsistency:
@@ -981,9 +966,7 @@ class TestFingerprintConsistency:
         monkeypatch.setenv("BROWSER_TIMEZONE", "Europe/Madrid")
         monkeypatch.delenv("BROWSER_USER_AGENT", raising=False)
 
-        playwright, browser, context = self._patched_playwright(
-            monkeypatch, persistent_pages=[]
-        )
+        playwright, browser, context = self._patched_playwright(monkeypatch, persistent_pages=[])
 
         automation = LinkedInAutomation(db_manager, app_settings)
         await automation.start_browser()
@@ -1021,9 +1004,7 @@ class TestFingerprintConsistency:
         monkeypatch.setenv("PLAYWRIGHT_BROWSER_CHANNEL", "none")
         monkeypatch.delenv("PLAYWRIGHT_BROWSER_EXECUTABLE", raising=False)
         monkeypatch.delenv("BROWSER_TIMEZONE", raising=False)
-        monkeypatch.setattr(
-            AppSettings, "_detect_host_timezone", classmethod(lambda cls: None)
-        )
+        monkeypatch.setattr(AppSettings, "_detect_host_timezone", classmethod(lambda cls: None))
 
         playwright, browser, context = self._patched_playwright(monkeypatch)
 
@@ -1149,9 +1130,7 @@ class TestForceCloseChrome:
         profile = tmp_path / "browser_data"
         profile.mkdir()
         ours = self._FakeProc("chrome", [f"--user-data-dir={profile}"], pid=1)
-        other = self._FakeProc(
-            "chrome", ["--user-data-dir=/somewhere/else"], pid=2
-        )
+        other = self._FakeProc("chrome", ["--user-data-dir=/somewhere/else"], pid=2)
         unrelated = self._FakeProc("code", ["--foo"], pid=3)
 
         monkeypatch.setattr(linkedin_module.platform, "system", lambda: "Linux")
@@ -1183,6 +1162,7 @@ class TestForceCloseChrome:
 # ============================================================================
 # Cross-Process Browser-Profile Lock Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestBrowserProfileLock:
@@ -1232,6 +1212,36 @@ class TestBrowserProfileLock:
         acquire_profile_lock(str(user_data_dir), "my-token")
 
         assert lock_path.read_text(encoding="utf-8").strip() == f"{os.getpid()}:my-token"
+
+    def test_claim_mutation_runs_inside_cross_process_guard(self, tmp_path, monkeypatch):
+        from contextlib import contextmanager
+
+        from automation import linkedin as linkedin_module
+
+        user_data_dir = tmp_path / "browser_data"
+        user_data_dir.mkdir()
+        active = []
+
+        @contextmanager
+        def recording_guard(lock_path):
+            active.append(lock_path)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        real_link = os.link
+
+        def guarded_link(source, destination, *args, **kwargs):
+            assert active == [linkedin_module._profile_lock_path(str(user_data_dir))]
+            return real_link(source, destination, *args, **kwargs)
+
+        monkeypatch.setattr(linkedin_module, "_profile_claim_guard", recording_guard)
+        monkeypatch.setattr(os, "link", guarded_link)
+
+        linkedin_module.acquire_profile_lock(str(user_data_dir), "my-token")
+
+        assert active == []
 
     def test_live_pid_lock_raises_busy_error(self, tmp_path):
         import subprocess
@@ -1321,15 +1331,11 @@ class TestBrowserProfileLock:
         lock_path.write_text(f"{os.getpid()}:sibling-token", encoding="utf-8")
         linkedin_module._PROCESS_LOCK_TOKENS.add("sibling-token")
 
-        with pytest.raises(
-            BrowserProfileBusyError, match="another automation flow in this same"
-        ):
+        with pytest.raises(BrowserProfileBusyError, match="another automation flow in this same"):
             acquire_profile_lock(str(user_data_dir), "my-token")
 
         # Untouched: a live sibling's lock must not be cleared.
-        assert lock_path.read_text(encoding="utf-8").strip() == (
-            f"{os.getpid()}:sibling-token"
-        )
+        assert lock_path.read_text(encoding="utf-8").strip() == (f"{os.getpid()}:sibling-token")
 
     def test_same_pid_dead_predecessor_token_is_reclaimed(self, tmp_path):
         """A lock naming our own PID but a token NO live instance in this
@@ -1350,9 +1356,7 @@ class TestBrowserProfileLock:
 
         assert lock_path.read_text(encoding="utf-8").strip() == f"{os.getpid()}:my-token"
 
-    def test_acquire_degrades_when_hard_links_are_unsupported(
-        self, tmp_path, monkeypatch
-    ):
+    def test_acquire_degrades_when_hard_links_are_unsupported(self, tmp_path, monkeypatch):
         """On a filesystem without hard-link support (os.link raising a
         non-EEXIST OSError, e.g. exFAT or some network mounts) the claim must
         degrade to the non-atomic pre-atomic behavior — holder checks then
@@ -1374,9 +1378,7 @@ class TestBrowserProfileLock:
 
         assert lock_path.read_text(encoding="utf-8").strip() == f"{os.getpid()}:my-token"
 
-    def test_degraded_acquire_still_respects_a_live_foreign_holder(
-        self, tmp_path, monkeypatch
-    ):
+    def test_degraded_acquire_still_respects_a_live_foreign_holder(self, tmp_path, monkeypatch):
         """The hard-link-less degraded path must still raise busy for a live
         foreign holder instead of os.replace-ing its lock away."""
         import errno
@@ -1401,9 +1403,7 @@ class TestBrowserProfileLock:
             with pytest.raises(BrowserProfileBusyError, match=str(proc.pid)):
                 acquire_profile_lock(str(user_data_dir), "my-token")
 
-            assert lock_path.read_text(encoding="utf-8").strip() == (
-                f"{proc.pid}:their-token"
-            )
+            assert lock_path.read_text(encoding="utf-8").strip() == (f"{proc.pid}:their-token")
         finally:
             proc.kill()
             proc.wait()
@@ -1606,9 +1606,7 @@ class TestBrowserProfileLock:
 
         assert linkedin_module._PROCESS_LOCK_TOKENS == {"someone-elses-token"}
 
-    def test_release_drops_registry_token_only_after_the_unlink(
-        self, tmp_path, monkeypatch
-    ):
+    def test_release_drops_registry_token_only_after_the_unlink(self, tmp_path, monkeypatch):
         """Regression (review of issue #57 fix): the registry discard must
         happen AFTER the lockfile unlink, not before. Discard-first opens a
         window where the on-disk lock still names this token but the
@@ -1636,9 +1634,7 @@ class TestBrowserProfileLock:
 
         def _recording_unlink(self, *args, **kwargs):
             if self == lock_path:
-                registry_at_unlink.append(
-                    "my-token" in linkedin_module._PROCESS_LOCK_TOKENS
-                )
+                registry_at_unlink.append("my-token" in linkedin_module._PROCESS_LOCK_TOKENS)
             return real_unlink(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "unlink", _recording_unlink)
@@ -1650,9 +1646,7 @@ class TestBrowserProfileLock:
         assert not lock_path.exists()
 
     @pytest.mark.asyncio
-    async def test_close_browser_releases_the_lock(
-        self, mock_linkedin_automation, tmp_path
-    ):
+    async def test_close_browser_releases_the_lock(self, mock_linkedin_automation, tmp_path):
         from automation.linkedin import _profile_lock_path
 
         user_data_dir = tmp_path / "browser_data"
@@ -1733,12 +1727,8 @@ class TestBrowserProfileLock:
         )
         playwright.stop = AsyncMock()
         starter = AsyncMock(return_value=playwright)
-        monkeypatch.setattr(
-            linkedin_module, "async_playwright", lambda: AsyncMock(start=starter)
-        )
-        monkeypatch.setattr(
-            linkedin_module, "force_close_chrome", lambda *a, **k: None
-        )
+        monkeypatch.setattr(linkedin_module, "async_playwright", lambda: AsyncMock(start=starter))
+        monkeypatch.setattr(linkedin_module, "force_close_chrome", lambda *a, **k: None)
 
         automation = LinkedInAutomation(db_manager, app_settings)
         user_data_dir = app_settings.get_browser_settings()["user_data_dir"]
@@ -1749,13 +1739,13 @@ class TestBrowserProfileLock:
         lock_path = _profile_lock_path(user_data_dir)
         assert not lock_path.exists()
         assert automation._locked_user_data_dir is None
+        playwright.stop.assert_awaited_once()
+        assert automation.playwright is None
 
         # A subsequent acquire from the same process must succeed — the
         # earlier failure did not leave a self-blocking lock behind.
         acquire_profile_lock(user_data_dir, "verify-token")
-        assert lock_path.read_text(encoding="utf-8").strip() == (
-            f"{os.getpid()}:verify-token"
-        )
+        assert lock_path.read_text(encoding="utf-8").strip() == (f"{os.getpid()}:verify-token")
 
     @pytest.mark.asyncio
     async def test_refresh_context_holds_profile_lock_across_close_and_relaunch(
@@ -1897,16 +1887,14 @@ class TestBrowserProfileLock:
 # LinkedInProfile Dataclass Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestLinkedInProfile:
     """Test LinkedInProfile dataclass."""
 
     def test_create_profile_with_required_fields(self):
         """Test creating profile with required fields."""
-        profile = LinkedInProfile(
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
-        )
+        profile = LinkedInProfile(name="John Doe", profile_url="https://linkedin.com/in/johndoe")
 
         assert profile.name == "John Doe"
         assert profile.profile_url == "https://linkedin.com/in/johndoe"
@@ -1923,7 +1911,7 @@ class TestLinkedInProfile:
             headline="Software Engineer at Tech Co",
             location="San Francisco, CA",
             company="Tech Co",
-            mutual_connections=5
+            mutual_connections=5,
         )
 
         assert profile.name == "John Doe"
@@ -1934,18 +1922,16 @@ class TestLinkedInProfile:
 
     def test_profile_is_dataclass(self):
         """Test that LinkedInProfile is a dataclass."""
-        profile = LinkedInProfile(
-            name="John Doe",
-            profile_url="https://linkedin.com/in/johndoe"
-        )
+        profile = LinkedInProfile(name="John Doe", profile_url="https://linkedin.com/in/johndoe")
 
         # Dataclasses have __dataclass_fields__
-        assert hasattr(LinkedInProfile, '__dataclass_fields__')
+        assert hasattr(LinkedInProfile, "__dataclass_fields__")
 
 
 # ============================================================================
 # Text Normalization Tests
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestNormalize:
@@ -1993,14 +1979,13 @@ class TestNameMatchesExactly:
         assert not LinkedInAutomation._name_matches_exactly("ana gomez", aria)
 
     def test_empty_name_never_matches(self):
-        assert not LinkedInAutomation._name_matches_exactly(
-            "", "invita a ana gomez a conectar"
-        )
+        assert not LinkedInAutomation._name_matches_exactly("", "invita a ana gomez a conectar")
 
 
 # ============================================================================
 # Integration Tests with Mocks
 # ============================================================================
+
 
 @pytest.mark.integration
 class TestLinkedInAutomationIntegration:
@@ -2013,11 +1998,13 @@ class TestLinkedInAutomationIntegration:
         automation.is_authenticated = True
 
         # Create test campaign
-        campaign = db_manager.create_campaign({
-            "name": "Test Campaign",
-            "keywords": "software engineer",
-            "geo_urn": "90000084",
-        })
+        campaign = db_manager.create_campaign(
+            {
+                "name": "Test Campaign",
+                "keywords": "software engineer",
+                "geo_urn": "90000084",
+            }
+        )
 
         # Mock page. goto sets page.url to the navigated target so the
         # navigation landing guard (issue #16) sees a clean, on-path landing
@@ -2052,6 +2039,7 @@ class TestLinkedInAutomationIntegration:
 # ============================================================================
 # Persisted Daily Cap Tests (restart-safe rate limiting)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestPersistedDailyCap:
@@ -2093,9 +2081,7 @@ class TestPersistedDailyCap:
         assert any("already reached" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_partial_prior_run_does_not_reset(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_partial_prior_run_does_not_reset(self, mock_linkedin_automation, monkeypatch):
         """A partial prior count is the starting point, not zero."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
         db = mock_linkedin_automation.db_manager
@@ -2151,8 +2137,10 @@ class TestPersistedDailyCap:
         self._wire_success_page(mock_linkedin_automation)
 
         messages = []
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, self._profiles(3), progress_callback=messages.append
             )
@@ -2165,9 +2153,7 @@ class TestPersistedDailyCap:
         assert any("3/20 used today" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_cumulative_break_stops_at_limit(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_cumulative_break_stops_at_limit(self, mock_linkedin_automation, monkeypatch):
         """A run starting partway through today stops exactly at the cap."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
         db = mock_linkedin_automation.db_manager
@@ -2179,8 +2165,10 @@ class TestPersistedDailyCap:
 
         self._wire_success_page(mock_linkedin_automation)
         messages = []
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, self._profiles(10), progress_callback=messages.append
             )
@@ -2191,9 +2179,7 @@ class TestPersistedDailyCap:
         assert any("Daily connection limit reached" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_max_sends_caps_profile_pass(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_max_sends_caps_profile_pass(self, mock_linkedin_automation, monkeypatch):
         """max_sends caps sends inside the profile-page pass itself: with 5
         profiles and max_sends=2, exactly two invitations go out."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
@@ -2202,8 +2188,10 @@ class TestPersistedDailyCap:
         self._wire_success_page(mock_linkedin_automation)
 
         messages = []
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign,
                 self._profiles(5),
@@ -2245,13 +2233,12 @@ class TestPersistedDailyCap:
             return await awaitable
 
         messages = []
-        with patch("automation.linkedin.navigate_guarded",
-                   new=AsyncMock(side_effect=exc)), \
-             patch("automation.linkedin.run_bounded",
-                   new=AsyncMock(side_effect=_passthrough)), \
-             patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha",
-                   new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.navigate_guarded", new=AsyncMock(side_effect=exc)),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, self._profiles(3), progress_callback=messages.append
             )
@@ -2261,9 +2248,7 @@ class TestPersistedDailyCap:
         assert any("Challenge/login wall detected" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_cooldown_warns_when_within_window(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_cooldown_warns_when_within_window(self, mock_linkedin_automation, monkeypatch):
         """A run started within the cooldown window warns the user."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
         monkeypatch.setenv("CONNECTION_COOLDOWN", "3600")
@@ -2274,8 +2259,10 @@ class TestPersistedDailyCap:
         db.increment_daily_connection_count(date.today().isoformat())
 
         messages = []
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             await mock_linkedin_automation.send_connection_requests(
                 campaign, [], progress_callback=messages.append
             )
@@ -2283,9 +2270,7 @@ class TestPersistedDailyCap:
         assert any("Cooldown active" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_new_day_starts_fresh(
-        self, mock_linkedin_automation, monkeypatch, freeze_time
-    ):
+    async def test_new_day_starts_fresh(self, mock_linkedin_automation, monkeypatch, freeze_time):
         """A new local day starts the counter at zero (self-clearing)."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
         db = mock_linkedin_automation.db_manager
@@ -2323,12 +2308,12 @@ class TestPersistedDailyCap:
         campaign = db.create_campaign({"name": "Test Campaign"})
         self._wire_success_page(mock_linkedin_automation)
         # Force the post-reservation blocked-invitation exit for every profile.
-        mock_linkedin_automation._invitation_blocked_toast = AsyncMock(
-            return_value=True
-        )
+        mock_linkedin_automation._invitation_blocked_toast = AsyncMock(return_value=True)
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, self._profiles(3), progress_callback=None
             )
@@ -2351,8 +2336,10 @@ class TestPersistedDailyCap:
         self._wire_success_page(mock_linkedin_automation)
 
         assert db.get_last_connection_at() is None
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             await mock_linkedin_automation.send_connection_requests(
                 campaign, self._profiles(1), progress_callback=None
             )
@@ -2362,6 +2349,7 @@ class TestPersistedDailyCap:
 # ============================================================================
 # Resilient Send/Finalize Tail Tests (issue #31)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestResilientSendTail:
@@ -2411,6 +2399,7 @@ class TestResilientSendTail:
         (e.g. to fire the real recover), then raises asyncio.TimeoutError —
         mirroring run_bounded's contract (refresh-then-raise).
         """
+
         async def _run_bounded(awaitable, **kwargs):
             label = kwargs.get("label", "")
             if label.startswith(wedge_label):
@@ -2419,6 +2408,7 @@ class TestResilientSendTail:
                     await on_wedge(kwargs)
                 raise TimeoutError()
             return await awaitable
+
         return _run_bounded
 
     @pytest.mark.asyncio
@@ -2448,9 +2438,11 @@ class TestResilientSendTail:
         )
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+        ):
             with pytest.raises(asyncio.TimeoutError):
                 await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
@@ -2462,6 +2454,7 @@ class TestResilientSendTail:
         # No possibly_sent contact — the profile is safe to retry/skip.
         with db.get_session() as session:
             from sqlmodel import select
+
             contacts = session.exec(select(Contact)).all()
         assert all(c.status != "possibly_sent" for c in contacts)
         # A failed send must NOT stamp the cooldown timestamp.
@@ -2485,14 +2478,14 @@ class TestResilientSendTail:
         connect_button = AsyncMock()
 
         # The Send click lands cleanly; the POST-click limit check wedges.
-        fake = self._label_aware_run_bounded(
-            mock_linkedin_automation, wedge_label="send-limit"
-        )
+        fake = self._label_aware_run_bounded(mock_linkedin_automation, wedge_label="send-limit")
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -2507,6 +2500,7 @@ class TestResilientSendTail:
         # The contact is recorded non-retryable so it is not re-contacted.
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
@@ -2548,12 +2542,12 @@ class TestResilientSendTail:
             return mock_linkedin_automation.page
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch.object(
-                 mock_linkedin_automation, "_refresh_context", new=_refresh
-             ), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch.object(mock_linkedin_automation, "_refresh_context", new=_refresh),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -2566,6 +2560,7 @@ class TestResilientSendTail:
         assert db.get_daily_connection_count(today) == 1
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
@@ -2593,9 +2588,7 @@ class TestResilientSendTail:
         # The post-click limit check wedges (possibly_sent), AND the post-send
         # reconcile write then fails. The pre-send marker write (#39) must
         # succeed (it runs before the click), so only the SECOND upsert raises.
-        fake = self._label_aware_run_bounded(
-            mock_linkedin_automation, wedge_label="send-limit"
-        )
+        fake = self._label_aware_run_bounded(mock_linkedin_automation, wedge_label="send-limit")
         original_upsert = db.upsert_contact
         calls = {"n": 0}
 
@@ -2609,9 +2602,11 @@ class TestResilientSendTail:
 
         today = date.today().isoformat()
         try:
-            with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-                 patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-                 patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+            with (
+                patch("automation.linkedin.random_wait", new=AsyncMock()),
+                patch("automation.linkedin.move_to_element", new=AsyncMock()),
+                patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+            ):
                 result = await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
                 )
@@ -2644,9 +2639,7 @@ class TestResilientSendTail:
         profile = self._profile()
         connect_button = AsyncMock()
 
-        fake = self._label_aware_run_bounded(
-            mock_linkedin_automation, wedge_label="send-limit"
-        )
+        fake = self._label_aware_run_bounded(mock_linkedin_automation, wedge_label="send-limit")
         original_upsert = db.upsert_contact
         calls = {"n": 0}
 
@@ -2659,9 +2652,11 @@ class TestResilientSendTail:
         db.upsert_contact = MagicMock(side_effect=_upsert)
 
         try:
-            with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-                 patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-                 patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+            with (
+                patch("automation.linkedin.random_wait", new=AsyncMock()),
+                patch("automation.linkedin.move_to_element", new=AsyncMock()),
+                patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+            ):
                 result = await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
                 )
@@ -2678,6 +2673,7 @@ class TestResilientSendTail:
         # erase it.
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
@@ -2707,9 +2703,7 @@ class TestResilientSendTail:
         # Run A: post-send wedge AND the reconcile upsert fails (the fallback
         # promotion via promote_reserved_to_possibly_sent is NOT mocked, so it
         # runs against the real DB).
-        fake = self._label_aware_run_bounded(
-            mock_linkedin_automation, wedge_label="send-limit"
-        )
+        fake = self._label_aware_run_bounded(mock_linkedin_automation, wedge_label="send-limit")
         original_upsert = db.upsert_contact
         calls = {"n": 0}
 
@@ -2721,9 +2715,11 @@ class TestResilientSendTail:
 
         db.upsert_contact = MagicMock(side_effect=_upsert)
         try:
-            with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-                 patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-                 patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+            with (
+                patch("automation.linkedin.random_wait", new=AsyncMock()),
+                patch("automation.linkedin.move_to_element", new=AsyncMock()),
+                patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+            ):
                 run_a = await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
                 )
@@ -2732,13 +2728,12 @@ class TestResilientSendTail:
         assert run_a.outcome == "possibly_sent"
 
         # Run B's retryable cleanup on the same profile (e.g. weekly limit).
-        db.delete_contacts_by_profile(
-            campaign.id, profile.profile_url, only_unfinalized=True
-        )
+        db.delete_contacts_by_profile(campaign.id, profile.profile_url, only_unfinalized=True)
 
         # A's marker survived B's cleanup — no re-contact window.
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -2766,9 +2761,7 @@ class TestResilientSendTail:
         connect_button = AsyncMock()
 
         # --- Run 1: post-send wedge AND the reconcile write fails ---
-        fake = self._label_aware_run_bounded(
-            mock_linkedin_automation, wedge_label="send-limit"
-        )
+        fake = self._label_aware_run_bounded(mock_linkedin_automation, wedge_label="send-limit")
         original_upsert = db.upsert_contact
         calls = {"n": 0}
 
@@ -2780,9 +2773,11 @@ class TestResilientSendTail:
 
         db.upsert_contact = MagicMock(side_effect=_upsert)
         try:
-            with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-                 patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-                 patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)):
+            with (
+                patch("automation.linkedin.random_wait", new=AsyncMock()),
+                patch("automation.linkedin.move_to_element", new=AsyncMock()),
+                patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=fake)),
+            ):
                 run1 = await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
                 )
@@ -2791,9 +2786,7 @@ class TestResilientSendTail:
         assert run1.outcome == "possibly_sent"
 
         # --- Run 2: same profile via the full send loop. It must be skipped. ---
-        attempt_spy = AsyncMock(
-            return_value=ConnectResult("sent", total_today=1)
-        )
+        attempt_spy = AsyncMock(return_value=ConnectResult("sent", total_today=1))
         mock_linkedin_automation._attempt_connect = attempt_spy
         mock_linkedin_automation._find_connect_control = AsyncMock(
             return_value=(AsyncMock(), "connect")
@@ -2802,13 +2795,15 @@ class TestResilientSendTail:
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
-        with patch("automation.linkedin.navigate_guarded",
-                   new=AsyncMock(side_effect=lambda page, *a, **k: page)), \
-             patch("automation.linkedin.run_bounded",
-                   new=AsyncMock(side_effect=_passthrough)), \
-             patch("automation.linkedin.scroll_down", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha",
-                   new=AsyncMock(return_value=False)):
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, [profile], progress_callback=None
             )
@@ -2844,9 +2839,11 @@ class TestResilientSendTail:
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -2887,9 +2884,11 @@ class TestResilientSendTail:
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             with pytest.raises(RuntimeError):
                 await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
@@ -2902,15 +2901,14 @@ class TestResilientSendTail:
         # No orphaned marker survives — the profile stays re-contactable.
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
         assert contact is None
 
     @pytest.mark.asyncio
-    async def test_weekly_limit_clears_pre_send_marker(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_weekly_limit_clears_pre_send_marker(self, mock_linkedin_automation, monkeypatch):
         """#39: the weekly-limit modal clears the pre-send marker.
 
         The weekly-limit modal means LinkedIn refused the invite (provably NOT
@@ -2922,9 +2920,7 @@ class TestResilientSendTail:
         campaign = db.create_campaign({"name": "Send Tail"})
         send_loc = self._wire_send_tail(mock_linkedin_automation)
         # The post-click check finds a real weekly-limit modal.
-        mock_linkedin_automation._handle_invitation_limit_modal = AsyncMock(
-            return_value=True
-        )
+        mock_linkedin_automation._handle_invitation_limit_modal = AsyncMock(return_value=True)
         profile = self._profile()
         connect_button = AsyncMock()
 
@@ -2932,9 +2928,11 @@ class TestResilientSendTail:
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -2946,6 +2944,7 @@ class TestResilientSendTail:
         assert db.get_daily_connection_count(today) == 0
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
@@ -2973,21 +2972,25 @@ class TestResilientSendTail:
         connect_button = AsyncMock()
 
         # Run A's confirmed send already persisted for this profile.
-        db.create_contact({
-            "campaign_id": campaign.id,
-            "name": profile.name,
-            "profile_url": profile.profile_url,
-            "status": "sent",
-            "connection_sent_at": datetime.now(UTC),
-        })
+        db.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": "sent",
+                "connection_sent_at": datetime.now(UTC),
+            }
+        )
 
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3000,6 +3003,7 @@ class TestResilientSendTail:
         # A's confirmed send survives intact (one row, still sent).
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3031,20 +3035,24 @@ class TestResilientSendTail:
         # Run A's ambiguous send already persisted for this profile, with NO
         # connection_sent_at (a partially-failed post-send reconcile) — the
         # worst case for the old connection_sent_at split.
-        db.create_contact({
-            "campaign_id": campaign.id,
-            "name": profile.name,
-            "profile_url": profile.profile_url,
-            "status": "possibly_sent",
-        })
+        db.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": "possibly_sent",
+            }
+        )
 
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3056,6 +3064,7 @@ class TestResilientSendTail:
         # A's possibly_sent survives intact (no re-contact, no duplicate).
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3080,28 +3089,30 @@ class TestResilientSendTail:
         send_loc = self._wire_send_tail(mock_linkedin_automation)
         # Make even the weekly-limit/cleanup path available, to prove we never
         # reach it (the abort precedes the click).
-        mock_linkedin_automation._handle_invitation_limit_modal = AsyncMock(
-            return_value=True
-        )
+        mock_linkedin_automation._handle_invitation_limit_modal = AsyncMock(return_value=True)
         profile = self._profile()
         connect_button = AsyncMock()
 
         # Concurrent attempt B's live reservation already on the shared row.
-        db.create_contact({
-            "campaign_id": campaign.id,
-            "name": profile.name,
-            "profile_url": profile.profile_url,
-            "status": "reserved",
-            "reservation_token": "attempt-B",
-        })
+        db.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": "reserved",
+                "reservation_token": "attempt-B",
+            }
+        )
 
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3112,6 +3123,7 @@ class TestResilientSendTail:
         # B's reservation survives intact — never stolen/deleted/downgraded.
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3143,20 +3155,24 @@ class TestResilientSendTail:
         connect_button = AsyncMock()
 
         # Foreign attempt B's live reservation on the shared row.
-        db.create_contact({
-            "campaign_id": campaign.id,
-            "name": profile.name,
-            "profile_url": profile.profile_url,
-            "status": "reserved",
-            "reservation_token": "attempt-B",
-        })
+        db.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": "reserved",
+                "reservation_token": "attempt-B",
+            }
+        )
 
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3167,6 +3183,7 @@ class TestResilientSendTail:
         # B's reservation is never downgraded to a retryable found.
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3175,9 +3192,7 @@ class TestResilientSendTail:
         assert rows[0].reservation_token == "attempt-B"
 
     @pytest.mark.asyncio
-    async def test_pre_send_marker_is_reserved_status(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_pre_send_marker_is_reserved_status(self, mock_linkedin_automation, monkeypatch):
         """#39 finding 1: the pre-send marker is written as ``reserved``.
 
         It must NOT be ``possibly_sent`` (which now means "invite may be out"):
@@ -3199,10 +3214,9 @@ class TestResilientSendTail:
         async def _capture_click(*a, **k):
             with db.get_session() as session:
                 from sqlmodel import select
+
                 row = session.exec(
-                    select(Contact).where(
-                        Contact.profile_url == profile.profile_url
-                    )
+                    select(Contact).where(Contact.profile_url == profile.profile_url)
                 ).first()
                 captured["status"] = row.status if row else None
 
@@ -3211,9 +3225,11 @@ class TestResilientSendTail:
         async def _passthrough(awaitable, **kwargs):
             return await awaitable
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3242,9 +3258,11 @@ class TestResilientSendTail:
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3254,6 +3272,7 @@ class TestResilientSendTail:
         assert db.get_daily_connection_count(today) == 1
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3296,9 +3315,11 @@ class TestResilientSendTail:
 
         today = date.today().isoformat()
         try:
-            with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-                 patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-                 patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)):
+            with (
+                patch("automation.linkedin.random_wait", new=AsyncMock()),
+                patch("automation.linkedin.move_to_element", new=AsyncMock()),
+                patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+            ):
                 result = await mock_linkedin_automation._attempt_connect(
                     campaign, profile, connect_button, progress_callback=None
                 )
@@ -3312,6 +3333,7 @@ class TestResilientSendTail:
         # The fallback promoted the reserved marker to a finalized status.
         with db.get_session() as session:
             from sqlmodel import select
+
             rows = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).all()
@@ -3342,9 +3364,11 @@ class TestResilientSendTail:
             return await awaitable
 
         today = date.today().isoformat()
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.linkedin.move_to_element", new=AsyncMock()), \
-             patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.linkedin.move_to_element", new=AsyncMock()),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)),
+        ):
             result = await mock_linkedin_automation._attempt_connect(
                 campaign, profile, connect_button, progress_callback=None
             )
@@ -3354,6 +3378,7 @@ class TestResilientSendTail:
         assert db.get_daily_connection_count(today) == 0
         with db.get_session() as session:
             from sqlmodel import select
+
             contact = session.exec(
                 select(Contact).where(Contact.profile_url == profile.profile_url)
             ).first()
@@ -3380,16 +3405,16 @@ class TestResilientSendTail:
         campaign = db.create_campaign({"name": "Send Tail"})
 
         profiles = [
-            LinkedInProfile(
-                name=f"P{i}", profile_url=f"https://www.linkedin.com/in/p{i}/"
-            )
+            LinkedInProfile(name=f"P{i}", profile_url=f"https://www.linkedin.com/in/p{i}/")
             for i in range(2)
         ]
         # First profile is an ambiguous send; the second is a clean send.
-        outcomes = iter([
-            ConnectResult("possibly_sent", total_today=1),
-            ConnectResult("sent", total_today=2),
-        ])
+        outcomes = iter(
+            [
+                ConnectResult("possibly_sent", total_today=1),
+                ConnectResult("sent", total_today=2),
+            ]
+        )
         mock_linkedin_automation._attempt_connect = AsyncMock(
             side_effect=lambda *a, **k: next(outcomes)
         )
@@ -3401,13 +3426,15 @@ class TestResilientSendTail:
             return await awaitable
 
         messages = []
-        with patch("automation.linkedin.navigate_guarded",
-                   new=AsyncMock(side_effect=lambda page, *a, **k: page)), \
-             patch("automation.linkedin.run_bounded",
-                   new=AsyncMock(side_effect=_passthrough)), \
-             patch("automation.linkedin.scroll_down", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha",
-                   new=AsyncMock(return_value=False)):
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign, profiles, progress_callback=messages.append
             )
@@ -3421,6 +3448,7 @@ class TestResilientSendTail:
 # ============================================================================
 # Navigation Landing Guard Wiring (issue #16)
 # ============================================================================
+
 
 @pytest.mark.unit
 class TestNavigationGuardWiring:
@@ -3436,23 +3464,24 @@ class TestNavigationGuardWiring:
         ]
 
     @pytest.mark.asyncio
-    async def test_search_navigation_uses_guard_with_strict_path(
-        self, mock_linkedin_automation
-    ):
+    async def test_search_navigation_uses_guard_with_strict_path(self, mock_linkedin_automation):
         """The search goto is routed through navigate_guarded(strict_path=...)."""
         campaign = Campaign(name="Wiring", keywords="eng")
         # navigate_guarded returns the page it finished on; search_profiles rebinds
         # self.page to it, so the mock must hand the (properly-configured async)
         # page back rather than a bare MagicMock — otherwise the downstream
         # verify_listing_rendered await leaks an un-awaited coroutine.
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ) as guarded, patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ) as guarded,
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=1)
 
@@ -3465,18 +3494,19 @@ class TestNavigationGuardWiring:
         assert call.kwargs["context"]["campaign"] == "Wiring"
 
     @pytest.mark.asyncio
-    async def test_search_disambiguates_via_verify_listing_rendered(
-        self, mock_linkedin_automation
-    ):
+    async def test_search_disambiguates_via_verify_listing_rendered(self, mock_linkedin_automation):
         """The search readiness wait goes through verify_listing_rendered."""
         campaign = Campaign(name="Listing")
-        with patch(
-            "automation.linkedin.verify_listing_rendered", new=AsyncMock(return_value=True)
-        ) as verify, patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.verify_listing_rendered", new=AsyncMock(return_value=True)
+            ) as verify,
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=1)
 
@@ -3486,18 +3516,17 @@ class TestNavigationGuardWiring:
         assert verify.await_args.kwargs["context"]["campaign"] == "Listing"
 
     @pytest.mark.asyncio
-    async def test_search_empty_results_returns_clean_empty_list(
-        self, mock_linkedin_automation
-    ):
+    async def test_search_empty_results_returns_clean_empty_list(self, mock_linkedin_automation):
         """A genuine no-results page returns [] cleanly (not a harvest-loop failure)."""
         campaign = Campaign(name="Empty")
         # verify_listing_rendered reports a rendered-but-empty page (False).
-        with patch(
-            "automation.linkedin.verify_listing_rendered",
-            new=AsyncMock(return_value=False),
-        ), patch(
-            "automation.linkedin.snapshot_page", new=AsyncMock()
-        ) as snapshot:
+        with (
+            patch(
+                "automation.linkedin.verify_listing_rendered",
+                new=AsyncMock(return_value=False),
+            ),
+            patch("automation.linkedin.snapshot_page", new=AsyncMock()) as snapshot,
+        ):
             messages = []
             result = await mock_linkedin_automation.search_profiles(
                 campaign, limit=10, progress_callback=messages.append
@@ -3558,17 +3587,21 @@ class TestNavigationGuardWiring:
             # rebinds self.page to it, so the mock must hand the page back.
             return page
 
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=_guard),
-        ), patch(
-            "automation.linkedin.scroll_down",
-            new=AsyncMock(side_effect=lambda *a, **k: order.append("scroll")),
-        ), patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=_guard),
+            ),
+            patch(
+                "automation.linkedin.scroll_down",
+                new=AsyncMock(side_effect=lambda *a, **k: order.append("scroll")),
+            ),
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=1)
 
@@ -3576,26 +3609,18 @@ class TestNavigationGuardWiring:
         assert order.index("guard") < order.index("scroll")
 
     @pytest.mark.asyncio
-    async def test_profile_navigation_uses_guard_check_path_off(
-        self, mock_linkedin_automation
-    ):
+    async def test_profile_navigation_uses_guard_check_path_off(self, mock_linkedin_automation):
         """The per-profile goto uses navigate_guarded(check_path=False)."""
         db = mock_linkedin_automation.db_manager
         campaign = db.create_campaign({"name": "Wiring"})
         # Make _find_connect_control a no-op so the loop reaches navigation only.
-        mock_linkedin_automation._find_connect_control = AsyncMock(
-            return_value=(None, "none")
-        )
-        with patch(
-            "automation.linkedin.navigate_guarded", new=AsyncMock()
-        ) as guarded, patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        mock_linkedin_automation._find_connect_control = AsyncMock(return_value=(None, "none"))
+        with (
+            patch("automation.linkedin.navigate_guarded", new=AsyncMock()) as guarded,
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
-            await mock_linkedin_automation.send_connection_requests(
-                campaign, self._profiles(1)
-            )
+            await mock_linkedin_automation.send_connection_requests(campaign, self._profiles(1))
 
         guarded.assert_awaited()
         assert guarded.await_args.kwargs["check_path"] is False
@@ -3613,13 +3638,13 @@ class TestNavigationGuardWiring:
 
         # First profile bounces to a challenge; the run must break, never
         # reaching _find_connect_control for any profile.
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=CaptchaDetectedException("challenge")),
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=CaptchaDetectedException("challenge")),
+            ),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             messages = []
             result = await mock_linkedin_automation.send_connection_requests(
@@ -3631,31 +3656,28 @@ class TestNavigationGuardWiring:
         assert any("Challenge/login wall" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_login_redirect_delegates_to_dom_confirmation(
-        self, mock_linkedin_automation
-    ):
+    async def test_login_redirect_delegates_to_dom_confirmation(self, mock_linkedin_automation):
         """_wait_for_login_redirect is now DOM-backed (confirm_logged_in_dom)."""
-        with patch(
-            "automation.linkedin.confirm_logged_in_dom", new=AsyncMock()
-        ) as confirm:
+        with patch("automation.linkedin.confirm_logged_in_dom", new=AsyncMock()) as confirm:
             await mock_linkedin_automation._wait_for_login_redirect(timeout_ms=1234)
         confirm.assert_awaited_once()
         assert confirm.await_args.kwargs["timeout"] == 1234
 
     @pytest.mark.asyncio
-    async def test_search_nav_passes_recover_and_tunables(
-        self, mock_linkedin_automation
-    ):
+    async def test_search_nav_passes_recover_and_tunables(self, mock_linkedin_automation):
         """The search nav carries the crash-recovery callback + tuned timeout."""
         campaign = Campaign(name="Recover")
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ) as guarded, patch.object(
-            mock_linkedin_automation, "_extract_profiles_new_ui",
-            new=AsyncMock(return_value=[]),
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ) as guarded,
+            patch.object(
+                mock_linkedin_automation,
+                "_extract_profiles_new_ui",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             await mock_linkedin_automation.search_profiles(campaign, limit=1)
 
@@ -3665,33 +3687,28 @@ class TestNavigationGuardWiring:
         assert kwargs["max_retries"] == 2
 
     @pytest.mark.asyncio
-    async def test_profile_nav_runs_under_run_bounded_with_recover(
-        self, mock_linkedin_automation
-    ):
+    async def test_profile_nav_runs_under_run_bounded_with_recover(self, mock_linkedin_automation):
         """The per-profile nav is bounded by run_bounded and carries recover."""
         db = mock_linkedin_automation.db_manager
         campaign = db.create_campaign({"name": "Bounded"})
-        mock_linkedin_automation._find_connect_control = AsyncMock(
-            return_value=(None, "none")
-        )
+        mock_linkedin_automation._find_connect_control = AsyncMock(return_value=(None, "none"))
 
         async def _passthrough(awaitable, **kwargs):
             # Mirror run_bounded's contract: await the unit, return its result.
             return await awaitable
 
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)
-        ) as bounded, patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch(
+                "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)
+            ) as bounded,
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
-            await mock_linkedin_automation.send_connection_requests(
-                campaign, self._profiles(1)
-            )
+            await mock_linkedin_automation.send_connection_requests(campaign, self._profiles(1))
 
         bounded.assert_awaited()
         kwargs = bounded.await_args.kwargs
@@ -3733,17 +3750,15 @@ class TestNavigationGuardWiring:
             mock_linkedin_automation.page = fresh_page
             return fresh_page
 
-        with patch.object(
-            mock_linkedin_automation, "_recover", new=_recover
-        ), patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch.object(mock_linkedin_automation, "_recover", new=_recover),
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
             messages = []
             result = await mock_linkedin_automation.send_connection_requests(
@@ -3759,21 +3774,21 @@ class TestNavigationGuardWiring:
         assert seen_pages[1] is fresh_page
 
     @pytest.mark.asyncio
-    async def test_recover_refreshes_context_and_rebinds_page(
-        self, mock_linkedin_automation
-    ):
+    async def test_recover_refreshes_context_and_rebinds_page(self, mock_linkedin_automation):
         """_recover refreshes the context (close + reopen) and returns the page."""
         fresh_page = MagicMock()
 
         async def _fake_start():
             mock_linkedin_automation.page = fresh_page
 
-        with patch.object(
-            mock_linkedin_automation, "close_browser", new=AsyncMock()
-        ) as close, patch.object(
-            mock_linkedin_automation, "start_browser",
-            new=AsyncMock(side_effect=_fake_start),
-        ) as start:
+        with (
+            patch.object(mock_linkedin_automation, "close_browser", new=AsyncMock()) as close,
+            patch.object(
+                mock_linkedin_automation,
+                "start_browser",
+                new=AsyncMock(side_effect=_fake_start),
+            ) as start,
+        ):
             returned = await mock_linkedin_automation._recover()
 
         close.assert_awaited_once()
@@ -3782,9 +3797,7 @@ class TestNavigationGuardWiring:
         assert mock_linkedin_automation.page is fresh_page
 
     @pytest.mark.asyncio
-    async def test_refresh_context_survives_a_failing_close(
-        self, mock_linkedin_automation
-    ):
+    async def test_refresh_context_survives_a_failing_close(self, mock_linkedin_automation):
         """A close whose underlying steps throw must not wedge the refresh.
 
         close_browser is per-step bounded and never raises, so _refresh_context
@@ -3805,7 +3818,8 @@ class TestNavigationGuardWiring:
             mock_linkedin_automation.page = fresh_page
 
         with patch.object(
-            mock_linkedin_automation, "start_browser",
+            mock_linkedin_automation,
+            "start_browser",
             new=AsyncMock(side_effect=_fake_start),
         ) as start:
             returned = await mock_linkedin_automation._refresh_context()
@@ -3867,26 +3881,20 @@ class TestNavigationGuardWiring:
         mock_linkedin_automation.playwright = playwright
 
         # Shrink the per-step budget so the test is fast.
-        with patch.object(
-            type(mock_linkedin_automation), "_CLOSE_STEP_TIMEOUT_S", 0.01
-        ):
+        with patch.object(type(mock_linkedin_automation), "_CLOSE_STEP_TIMEOUT_S", 0.01):
             await mock_linkedin_automation.close_browser()
 
         playwright.stop.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_close_browser_writes_session_when_authenticated(
-        self, mock_linkedin_automation
-    ):
+    async def test_close_browser_writes_session_when_authenticated(self, mock_linkedin_automation):
         """An authenticated run persists session.json on close (CLAUDE.md:
         persistent runs included, so a later transient run can resume)."""
         ctx = AsyncMock()
         mock_linkedin_automation.context = ctx
         mock_linkedin_automation.is_authenticated = True
         write = AsyncMock()
-        with patch.object(
-            mock_linkedin_automation, "_write_session_state", new=write
-        ):
+        with patch.object(mock_linkedin_automation, "_write_session_state", new=write):
             await mock_linkedin_automation.close_browser()
 
         write.assert_awaited_once_with(ctx)
@@ -3902,9 +3910,7 @@ class TestNavigationGuardWiring:
         mock_linkedin_automation.context = ctx
         mock_linkedin_automation.is_authenticated = False
         write = AsyncMock()
-        with patch.object(
-            mock_linkedin_automation, "_write_session_state", new=write
-        ):
+        with patch.object(mock_linkedin_automation, "_write_session_state", new=write):
             await mock_linkedin_automation.close_browser()
 
         write.assert_not_awaited()
@@ -3920,21 +3926,15 @@ class TestNavigationGuardWiring:
         ctx = AsyncMock()
         mock_linkedin_automation.context = ctx
         mock_linkedin_automation.is_authenticated = True
-        mock_linkedin_automation.page.url = (
-            "https://www.linkedin.com/checkpoint/challenge/"
-        )
+        mock_linkedin_automation.page.url = "https://www.linkedin.com/checkpoint/challenge/"
         write = AsyncMock()
-        with patch.object(
-            mock_linkedin_automation, "_write_session_state", new=write
-        ):
+        with patch.object(mock_linkedin_automation, "_write_session_state", new=write):
             await mock_linkedin_automation.close_browser()
 
         write.assert_not_awaited()
         ctx.close.assert_awaited_once()
 
-    def test_mark_session_compromised_clears_authenticated_flag(
-        self, mock_linkedin_automation
-    ):
+    def test_mark_session_compromised_clears_authenticated_flag(self, mock_linkedin_automation):
         mock_linkedin_automation.is_authenticated = True
         mock_linkedin_automation._mark_session_compromised()
         assert mock_linkedin_automation.is_authenticated is False
@@ -3954,9 +3954,7 @@ class TestNavigationGuardWiring:
             yield 1
 
         auto._walk_search_pages = _walk
-        monkeypatch.setattr(
-            "automation.interactions.detect_captcha", AsyncMock(return_value=True)
-        )
+        monkeypatch.setattr("automation.interactions.detect_captcha", AsyncMock(return_value=True))
 
         result = await auto.search_and_connect(campaign, limit=10)
 
@@ -3994,22 +3992,23 @@ class TestNavigationGuardWiring:
             labels_seen.append(kwargs.get("label", ""))
             return await awaitable
 
-        with patch(
-            "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)
-        ) as bounded, patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.linkedin.move_to_and_click", new=AsyncMock()
-        ), patch(
-            "automation.linkedin.random_wait", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ), patch.object(
-            mock_linkedin_automation, "_invitation_blocked_toast",
-            new=AsyncMock(return_value=False),
+        with (
+            patch(
+                "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_passthrough)
+            ) as bounded,
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.linkedin.move_to_and_click", new=AsyncMock()),
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+            patch.object(
+                mock_linkedin_automation,
+                "_invitation_blocked_toast",
+                new=AsyncMock(return_value=False),
+            ),
         ):
             await mock_linkedin_automation.send_connection_requests(
                 campaign,
@@ -4034,13 +4033,13 @@ class TestNavigationGuardWiring:
         find = AsyncMock(return_value=(None, "none"))
         mock_linkedin_automation._find_connect_control = find
 
-        with patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=True)
+        with (
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=True)),
         ):
             messages = []
             result = await mock_linkedin_automation.send_connection_requests(
@@ -4053,9 +4052,7 @@ class TestNavigationGuardWiring:
         assert any("CAPTCHA detected" in m for m in messages)
 
     @pytest.mark.asyncio
-    async def test_crash_shaped_failure_in_loop_refreshes_once(
-        self, mock_linkedin_automation
-    ):
+    async def test_crash_shaped_failure_in_loop_refreshes_once(self, mock_linkedin_automation):
         """A crash that *raises* (not hangs) past the watchdog refreshes once.
 
         run_bounded only catches a hang; a renderer that crashes by raising
@@ -4066,36 +4063,28 @@ class TestNavigationGuardWiring:
 
         db = mock_linkedin_automation.db_manager
         campaign = db.create_campaign({"name": "CrashRaise"})
-        mock_linkedin_automation._find_connect_control = AsyncMock(
-            return_value=(None, "none")
-        )
+        mock_linkedin_automation._find_connect_control = AsyncMock(return_value=(None, "none"))
 
         async def _run_bounded(awaitable, **kwargs):
             awaitable.close()
             raise PWError("Page crashed")
 
-        with patch.object(
-            mock_linkedin_automation, "_refresh_context", new=AsyncMock()
-        ) as refresh, patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
+        with (
+            patch.object(mock_linkedin_automation, "_refresh_context", new=AsyncMock()) as refresh,
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
         ):
-            await mock_linkedin_automation.send_connection_requests(
-                campaign, self._profiles(1)
-            )
+            await mock_linkedin_automation.send_connection_requests(campaign, self._profiles(1))
 
         refresh.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_crash_with_failing_refresh_does_not_abort_run(
-        self, mock_linkedin_automation
-    ):
+    async def test_crash_with_failing_refresh_does_not_abort_run(self, mock_linkedin_automation):
         """A failed crash-refresh + backoff must not abort the whole run.
 
         Regression guard: _refresh_context nulls self.page before relaunching,
@@ -4108,9 +4097,7 @@ class TestNavigationGuardWiring:
 
         db = mock_linkedin_automation.db_manager
         campaign = db.create_campaign({"name": "CrashNoAbort"})
-        mock_linkedin_automation._find_connect_control = AsyncMock(
-            return_value=(None, "none")
-        )
+        mock_linkedin_automation._find_connect_control = AsyncMock(return_value=(None, "none"))
 
         async def _run_bounded(awaitable, **kwargs):
             awaitable.close()
@@ -4122,20 +4109,20 @@ class TestNavigationGuardWiring:
             mock_linkedin_automation.page = None
             raise RuntimeError("relaunch failed")
 
-        with patch.object(
-            mock_linkedin_automation, "_refresh_context",
-            new=AsyncMock(side_effect=_failing_refresh),
-        ), patch(
-            "automation.linkedin.navigate_guarded",
-            new=AsyncMock(side_effect=lambda page, *a, **k: page),
-        ), patch(
-            "automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)
-        ), patch(
-            "automation.linkedin.scroll_down", new=AsyncMock()
-        ), patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ), patch(
-            "automation.linkedin.asyncio.sleep", new=AsyncMock()
+        with (
+            patch.object(
+                mock_linkedin_automation,
+                "_refresh_context",
+                new=AsyncMock(side_effect=_failing_refresh),
+            ),
+            patch(
+                "automation.linkedin.navigate_guarded",
+                new=AsyncMock(side_effect=lambda page, *a, **k: page),
+            ),
+            patch("automation.linkedin.run_bounded", new=AsyncMock(side_effect=_run_bounded)),
+            patch("automation.linkedin.scroll_down", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+            patch("automation.linkedin.asyncio.sleep", new=AsyncMock()),
         ):
             # Must complete (not raise AttributeError out of the loop).
             result = await mock_linkedin_automation.send_connection_requests(
@@ -4150,6 +4137,7 @@ class TestNavigationGuardWiring:
 # Error Handling Tests
 # ============================================================================
 
+
 @pytest.mark.unit
 class TestErrorHandling:
     """Test error handling in automation."""
@@ -4161,6 +4149,7 @@ class TestErrorHandling:
 
         # Mock timeout error
         from playwright.async_api import TimeoutError
+
         mock_linkedin_automation.page.wait_for_selector = AsyncMock(
             side_effect=TimeoutError("Timeout")
         )
@@ -4201,9 +4190,7 @@ class TestLimitModalResolution:
         result = await mock_linkedin_automation._handle_invitation_limit_modal(profile)
 
         assert result is False
-        mock_linkedin_automation.page.query_selector.assert_awaited_once_with(
-            sel.LIMIT_MODAL.css
-        )
+        mock_linkedin_automation.page.query_selector.assert_awaited_once_with(sel.LIMIT_MODAL.css)
 
 
 @pytest.mark.unit
@@ -4222,9 +4209,7 @@ class TestFindConnectControl:
         return ctrl
 
     @pytest.mark.asyncio
-    async def test_exact_match_wins_over_a_substring_false_positive(
-        self, mock_linkedin_automation
-    ):
+    async def test_exact_match_wins_over_a_substring_false_positive(self, mock_linkedin_automation):
         """A short profile name ('Ana Gomez') must not resolve to a sidebar
         control for an unrelated longer name ('Juliana Gomez') whose
         aria-label happens to contain it as a plain substring — even when
@@ -4233,15 +4218,11 @@ class TestFindConnectControl:
         under plain containment)."""
         wrong = self._control("Invita a Juliana Gomez a conectar", y=500.0)
         right = self._control("Invita a Ana Gomez a conectar", y=100.0)
-        mock_linkedin_automation.page.query_selector_all = AsyncMock(
-            return_value=[wrong, right]
-        )
+        mock_linkedin_automation.page.query_selector_all = AsyncMock(return_value=[wrong, right])
         mock_linkedin_automation.page.evaluate = AsyncMock()
         mock_linkedin_automation.page.wait_for_timeout = AsyncMock()
 
-        profile = LinkedInProfile(
-            name="Ana Gomez", profile_url="https://www.linkedin.com/in/ana/"
-        )
+        profile = LinkedInProfile(name="Ana Gomez", profile_url="https://www.linkedin.com/in/ana/")
         control, kind = await mock_linkedin_automation._find_connect_control(profile)
 
         assert kind == "connect"
@@ -4257,15 +4238,11 @@ class TestFindConnectControl:
         # "ana" is a plain substring of "banana" with no boundary on either
         # side, so the exact pass finds nothing here; the fallback still does.
         loose = self._control("Banana conectar", y=0.0)
-        mock_linkedin_automation.page.query_selector_all = AsyncMock(
-            return_value=[loose]
-        )
+        mock_linkedin_automation.page.query_selector_all = AsyncMock(return_value=[loose])
         mock_linkedin_automation.page.evaluate = AsyncMock()
         mock_linkedin_automation.page.wait_for_timeout = AsyncMock()
 
-        profile = LinkedInProfile(
-            name="Ana", profile_url="https://www.linkedin.com/in/ana/"
-        )
+        profile = LinkedInProfile(name="Ana", profile_url="https://www.linkedin.com/in/ana/")
         control, kind = await mock_linkedin_automation._find_connect_control(profile)
 
         assert kind == "connect"
@@ -4284,6 +4261,197 @@ class TestFindConnectControl:
 
         assert control is None
         assert kind == "none"
+
+
+@pytest.mark.unit
+class TestFollowPrimaryProfileConnect:
+    """Follow-primary profiles ("Seguir" in the card instead of "Conectar") hide
+    their Connect action inside the top card's "Más" overflow menu.
+
+    The menu item is a bare ``<a role="menuitem">Conectar</a>`` with NO
+    aria-label, so the aria-label + name matching that resolves a normal top-card
+    control cannot see it however long it polls — which is why these candidates
+    were silently never invited."""
+
+    @staticmethod
+    def _control(aria_label, y=0.0, visible=True, text=""):
+        ctrl = AsyncMock()
+        ctrl.get_attribute = AsyncMock(return_value=aria_label)
+        ctrl.is_visible = AsyncMock(return_value=visible)
+        ctrl.bounding_box = AsyncMock(return_value={"y": y})
+        ctrl.inner_text = AsyncMock(return_value=text)
+        return ctrl
+
+    @staticmethod
+    def _wire_page(page, *, top_card, more_triggers, menu_items):
+        """Route the page's selector calls by which selector was asked for.
+
+        The top-card lookup, the overflow trigger and the menu items all go
+        through ``query_selector_all`` on the same page, so the fake dispatches
+        on the selector string rather than returning one fixed list.
+        """
+
+        async def query_all(css):
+            if css == sel.PROFILE_MORE_ACTIONS.css:
+                return more_triggers
+            if css == sel.PROFILE_MENU_ITEM.css:
+                return menu_items
+            return top_card
+
+        page.query_selector_all = AsyncMock(side_effect=query_all)
+        page.evaluate = AsyncMock()
+        page.wait_for_timeout = AsyncMock()
+        page.keyboard = AsyncMock()
+
+    @pytest.mark.asyncio
+    async def test_connect_hidden_in_more_menu_is_found(self, mock_linkedin_automation):
+        """The regression this whole path exists for: the top card offers only
+        Follow, and Connect is one click deeper inside the overflow menu."""
+        follow = self._control("Seguir a Jane Roe", y=500.0, text="Seguir")
+        menu_item = self._control(None, y=700.0, text="Conectar")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[follow],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            # "Denunciar/bloquear" is the real menu's next item: an exact-label
+            # match is what keeps the click off it.
+            menu_items=[
+                self._control(None, y=650.0, text="Guardar en PDF"),
+                menu_item,
+                self._control(None, y=750.0, text="Denunciar/bloquear"),
+            ],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert kind == "connect"
+        assert control is menu_item
+        # The menu had to be opened for the item to exist.
+        click.assert_awaited_once()
+        # ...and left OPEN: _attempt_connect still has to click the item.
+        mock_linkedin_automation.page.keyboard.press.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_partial_label_is_not_mistaken_for_the_trigger(self, mock_linkedin_automation):
+        """ "Ver más" must not open as the overflow menu: the label has to match in
+        full. Playwright's own :has-text() would take it (substring), which is why
+        the comparison happens here on normalized inner_text instead."""
+        top_card = self._control(None, y=512.0, text="Más")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=120.0, text="Ver más"), top_card],
+            menu_items=[self._control(None, y=700.0, text="Conectar")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            await mock_linkedin_automation._find_connect_control(profile)
+
+        # "Ver más" sits higher on the page, so only the exact-label filter keeps
+        # the topmost-wins rule from selecting it.
+        assert click.await_args.args[1] is top_card
+
+    @pytest.mark.asyncio
+    async def test_menu_without_connect_reports_follow_only(self, mock_linkedin_automation):
+        """A profile that offers Follow and nothing else, even behind the menu,
+        is reported as 'follow_only' — a distinct outcome from the generic
+        no-control case, because the two are recorded differently."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            menu_items=[self._control(None, y=750.0, text="Denunciar/bloquear")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()):
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "follow_only"
+        # A menu left hanging open would overlay whatever the run does next.
+        mock_linkedin_automation.page.keyboard.press.assert_awaited_once_with("Escape")
+
+    @pytest.mark.asyncio
+    async def test_no_follow_control_still_reports_none(self, mock_linkedin_automation):
+        """No Connect and no Follow either (already connected / restricted) keeps
+        the pre-existing 'none' outcome."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Enviar mensaje a Jane Roe", y=500.0, text="Enviar mensaje")],
+            more_triggers=[],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "none"
+
+    @pytest.mark.asyncio
+    async def test_menu_lookup_failure_is_indeterminate_not_terminal(
+        self, mock_linkedin_automation
+    ):
+        """A lookup that falls over establishes NOTHING about the profile. It must
+        report 'unknown', not 'follow_only' — the latter is recorded terminally,
+        so one transient glitch would permanently retire a connectable candidate."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[self._control(None, y=500.0, text="Más")],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        boom = AsyncMock(side_effect=RuntimeError("detached"))
+        with patch("automation.linkedin.move_to_and_click", new=boom):
+            control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "unknown"
+
+    @pytest.mark.asyncio
+    async def test_lowest_trigger_is_not_preferred_over_the_top_card(
+        self, mock_linkedin_automation
+    ):
+        """The trigger pool is scoped to <main>, which already excludes the sticky
+        header — so the top card's "Más" is the FIRST one down the page and a
+        lower match can only belong to an unrelated section."""
+        top_card = self._control(None, y=512.0, text="Más")
+        further_down = self._control(None, y=2400.0, text="Más")
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[further_down, top_card],
+            menu_items=[self._control(None, y=700.0, text="Conectar")],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        with patch("automation.linkedin.move_to_and_click", new=AsyncMock()) as click:
+            await mock_linkedin_automation._find_connect_control(profile)
+
+        assert click.await_args.args[1] is top_card
+
+    @pytest.mark.asyncio
+    async def test_absent_overflow_menu_is_a_verified_answer(self, mock_linkedin_automation):
+        """No "Más" button at all is a real fact, not a glitch: there is no second
+        place for Connect to hide, so the profile is classified terminally."""
+        self._wire_page(
+            mock_linkedin_automation.page,
+            top_card=[self._control("Seguir a Jane Roe", y=500.0, text="Seguir")],
+            more_triggers=[],
+            menu_items=[],
+        )
+
+        profile = LinkedInProfile(name="Jane Roe", profile_url="https://www.linkedin.com/in/jane/")
+        control, kind = await mock_linkedin_automation._find_connect_control(profile)
+
+        assert control is None
+        assert kind == "follow_only"
 
 
 @pytest.mark.unit
@@ -4307,61 +4475,43 @@ class TestFindCardConnectControl:
         return card
 
     @pytest.mark.asyncio
-    async def test_connect_control_present_returns_connect(
-        self, mock_linkedin_automation
-    ):
+    async def test_connect_control_present_returns_connect(self, mock_linkedin_automation):
         connect = self._control("Invitar a Jane Roe a conectar")
         card = self._card([connect])
-        handle, kind = await mock_linkedin_automation._find_card_connect_control(
-            card
-        )
+        handle, kind = await mock_linkedin_automation._find_card_connect_control(card)
 
         assert kind == "connect"
         assert handle is connect
 
     @pytest.mark.asyncio
-    async def test_only_pending_control_returns_pending(
-        self, mock_linkedin_automation
-    ):
+    async def test_only_pending_control_returns_pending(self, mock_linkedin_automation):
         pending = self._control("Invitación pendiente para Jane Roe")
         card = self._card([pending])
-        handle, kind = await mock_linkedin_automation._find_card_connect_control(
-            card
-        )
+        handle, kind = await mock_linkedin_automation._find_card_connect_control(card)
 
         assert kind == "pending"
         assert handle is pending
 
     @pytest.mark.asyncio
-    async def test_no_connect_or_pending_returns_none(
-        self, mock_linkedin_automation
-    ):
+    async def test_no_connect_or_pending_returns_none(self, mock_linkedin_automation):
         other = self._control("Enviar un mensaje a Jane Roe")
         card = self._card([other])
-        handle, kind = await mock_linkedin_automation._find_card_connect_control(
-            card
-        )
+        handle, kind = await mock_linkedin_automation._find_card_connect_control(card)
 
         assert kind == "none"
         assert handle is None
 
     @pytest.mark.asyncio
-    async def test_invisible_connect_control_is_skipped(
-        self, mock_linkedin_automation
-    ):
+    async def test_invisible_connect_control_is_skipped(self, mock_linkedin_automation):
         invisible = self._control("Conectar con Jane Roe", visible=False)
         card = self._card([invisible])
-        handle, kind = await mock_linkedin_automation._find_card_connect_control(
-            card
-        )
+        handle, kind = await mock_linkedin_automation._find_card_connect_control(card)
 
         assert kind == "none"
         assert handle is None
 
     @pytest.mark.asyncio
-    async def test_connect_wins_over_pending_in_same_card(
-        self, mock_linkedin_automation
-    ):
+    async def test_connect_wins_over_pending_in_same_card(self, mock_linkedin_automation):
         # A card exposing BOTH a Connect and a Pending control must resolve to
         # Connect (the actionable invite). The keyword precedence wins
         # regardless of DOM order, so put Pending first.
@@ -4369,9 +4519,7 @@ class TestFindCardConnectControl:
         connect = self._control("Invitar a Jane Roe a conectar")
         card = self._card([pending, connect])
 
-        handle, kind = await mock_linkedin_automation._find_card_connect_control(
-            card
-        )
+        handle, kind = await mock_linkedin_automation._find_card_connect_control(card)
 
         assert kind == "connect"
         assert handle is connect
@@ -4400,17 +4548,13 @@ class TestSearchAndConnect:
         detect_captcha to False so the results-page CAPTCHA guard (which would
         otherwise fire against the truthy mock page) stays clear.
         """
-        monkeypatch.setattr(
-            "automation.interactions.detect_captcha", AsyncMock(return_value=False)
-        )
+        monkeypatch.setattr("automation.interactions.detect_captcha", AsyncMock(return_value=False))
 
         pairs = []
         for profile, kind in cards:
             card = AsyncMock(name=f"card:{profile.name}")
             button = (
-                AsyncMock(name=f"button:{profile.name}")
-                if kind in ("connect", "pending")
-                else None
+                AsyncMock(name=f"button:{profile.name}") if kind in ("connect", "pending") else None
             )
             card._wanted = (button, kind)
             pairs.append((profile, card))
@@ -4430,12 +4574,14 @@ class TestSearchAndConnect:
         """The per-campaign daily_limit is authoritative; the settings/env default
         is only the fallback for a missing/zero campaign value."""
         settings = {"daily_connection_limit": 20}
-        assert LinkedInAutomation._effective_daily_limit(
-            Campaign(name="c", daily_limit=7), settings
-        ) == 7
-        assert LinkedInAutomation._effective_daily_limit(
-            Campaign(name="c", daily_limit=0), settings
-        ) == 20
+        assert (
+            LinkedInAutomation._effective_daily_limit(Campaign(name="c", daily_limit=7), settings)
+            == 7
+        )
+        assert (
+            LinkedInAutomation._effective_daily_limit(Campaign(name="c", daily_limit=0), settings)
+            == 20
+        )
 
     @pytest.mark.asyncio
     async def test_card_connect_happy_path_skips_profile_visit(
@@ -4462,9 +4608,7 @@ class TestSearchAndConnect:
         auto.send_connection_requests.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_max_sends_caps_invitations_sent(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_max_sends_caps_invitations_sent(self, mock_linkedin_automation, monkeypatch):
         """max_sends caps sends: with 3 connectable cards and max_sends=1, one
         invitation goes out and the run stops (fallback included)."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
@@ -4477,9 +4621,7 @@ class TestSearchAndConnect:
             [(self._profile(i), "connect") for i in range(3)],
             monkeypatch,
         )
-        auto._attempt_connect = AsyncMock(
-            return_value=ConnectResult("sent", total_today=1)
-        )
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
         auto.send_connection_requests = AsyncMock()
 
         result = await auto.search_and_connect(campaign, limit=10, max_sends=1)
@@ -4504,12 +4646,14 @@ class TestSearchAndConnect:
         campaign = db.create_campaign({"name": "Cards"})
         known, fresh = self._profile(0), self._profile(1)
         # Profile 0 is already in the contact book from a prior run.
-        db.create_contact({
-            "campaign_id": campaign.id,
-            "name": known.name,
-            "profile_url": known.profile_url,
-            "status": "sent",
-        })
+        db.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": known.name,
+                "profile_url": known.profile_url,
+                "status": "sent",
+            }
+        )
         self._wire(auto, [(known, "connect"), (fresh, "connect")], monkeypatch)
         attempt = AsyncMock(return_value=ConnectResult("sent", total_today=2))
         auto._attempt_connect = attempt
@@ -4525,9 +4669,7 @@ class TestSearchAndConnect:
         assert attempt.await_args.args[1] is fresh
 
     @pytest.mark.asyncio
-    async def test_inline_captcha_sets_stopped_reason(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_inline_captcha_sets_stopped_reason(self, mock_linkedin_automation, monkeypatch):
         """A results-page CAPTCHA is a safety stop, not an empty result: the
         counters come back with stopped_reason='captcha' so callers (the `run`
         subcommand) can exit non-zero instead of reporting 'no profiles'."""
@@ -4562,8 +4704,12 @@ class TestSearchAndConnect:
         auto._attempt_connect = AsyncMock()
         fallback = AsyncMock(
             return_value={
-                "sent": 0, "possibly_sent": 0, "failed": 0,
-                "existing": 0, "total_processed": 0, "stopped_reason": None,
+                "sent": 0,
+                "possibly_sent": 0,
+                "failed": 0,
+                "existing": 0,
+                "total_processed": 0,
+                "stopped_reason": None,
             }
         )
         auto.send_connection_requests = fallback
@@ -4574,9 +4720,7 @@ class TestSearchAndConnect:
         assert fallback.await_args.kwargs["max_sends"] == 4
 
     @pytest.mark.asyncio
-    async def test_fallback_stopped_reason_propagates(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_fallback_stopped_reason_propagates(self, mock_linkedin_automation, monkeypatch):
         """A safety stop inside the profile-page fallback must surface in
         search_and_connect's own result — the middle link of the chain that
         turns a fallback CAPTCHA into a non-zero `run` exit."""
@@ -4587,8 +4731,12 @@ class TestSearchAndConnect:
         auto._attempt_connect = AsyncMock()
         auto.send_connection_requests = AsyncMock(
             return_value={
-                "sent": 1, "possibly_sent": 0, "failed": 0,
-                "existing": 0, "total_processed": 1, "stopped_reason": "captcha",
+                "sent": 1,
+                "possibly_sent": 0,
+                "failed": 0,
+                "existing": 0,
+                "total_processed": 1,
+                "stopped_reason": "captcha",
             }
         )
 
@@ -4626,8 +4774,11 @@ class TestSearchAndConnect:
         # The fallback must NOT re-contact the possibly_sent card.
         auto.send_connection_requests = AsyncMock(
             return_value={
-                "sent": 0, "possibly_sent": 0, "failed": 0,
-                "existing": 0, "total_processed": 0,
+                "sent": 0,
+                "possibly_sent": 0,
+                "failed": 0,
+                "existing": 0,
+                "total_processed": 0,
             }
         )
 
@@ -4643,9 +4794,7 @@ class TestSearchAndConnect:
         # The possibly_sent card was not handed to the profile fallback.
         if auto.send_connection_requests.await_args is not None:
             fb_profiles = auto.send_connection_requests.await_args.args[1]
-            assert all(
-                p.profile_url != self._profile(0).profile_url for p in fb_profiles
-            )
+            assert all(p.profile_url != self._profile(0).profile_url for p in fb_profiles)
 
     @pytest.mark.asyncio
     async def test_card_without_connect_falls_back_to_profile_path(
@@ -4672,6 +4821,98 @@ class TestSearchAndConnect:
         fb_profiles = fallback.await_args.args[1]
         assert [p.profile_url for p in fb_profiles] == [profile.profile_url]
         assert result["sent"] == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "retried"),
+        [
+            # The retryable bucket (ContactStatus docstring): a downgraded #39
+            # reservation, a modal that never rendered, a cooldown-blocked invite
+            # — and, before the overflow-menu fix, every follow-primary profile.
+            ("found", True),
+            # Settled rows a re-visit cannot improve.
+            ("sent", False),
+            ("possibly_sent", False),
+            ("pending", False),
+            ("accepted", False),
+            ("declined", False),
+            ("reserved", False),
+            ("failed", False),
+        ],
+    )
+    async def test_dedup_reexamines_only_retryable_contacts(
+        self, mock_linkedin_automation, monkeypatch, status, retried
+    ):
+        """The card pass used to skip *any* profile_url already in the contact
+        book regardless of status, which quietly made every soft failure
+        permanent — including the #39 reservation-downgrade retry path, whose
+        whole design is to put the row back to ``found`` for a later run."""
+        monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
+        auto = mock_linkedin_automation
+        db = auto.db_manager
+        campaign = db.create_campaign({"name": "Cards"})
+        profile = self._profile(0)
+        db.upsert_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": profile.name,
+                "profile_url": profile.profile_url,
+                "status": status,
+            }
+        )
+        self._wire(auto, [(profile, "connect")], monkeypatch)
+
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
+        auto.send_connection_requests = AsyncMock()
+
+        result = await auto.search_and_connect(campaign, limit=10)
+
+        if retried:
+            auto._attempt_connect.assert_awaited_once()
+            assert result["sent"] == 1
+            assert result["existing"] == 0
+        else:
+            auto._attempt_connect.assert_not_called()
+            assert result["sent"] == 0
+            assert result["existing"] == 1
+
+    @pytest.mark.asyncio
+    async def test_dedup_considers_rows_from_every_campaign(
+        self, mock_linkedin_automation, monkeypatch
+    ):
+        """Contact uniqueness is ``(campaign_id, profile_url)``, so one person can
+        hold a separate row per campaign. A confirmed send recorded by ANOTHER
+        campaign has to block this campaign's retry of its own ``found`` marker —
+        reading a single unordered row could otherwise return the retryable one
+        and re-invite somebody who already has an invitation out. ``protect_finalized``
+        is no backstop here: its guard only ever sees the current campaign's row."""
+        monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
+        auto = mock_linkedin_automation
+        db = auto.db_manager
+        this_campaign = db.create_campaign({"name": "Cards"})
+        other_campaign = db.create_campaign({"name": "Another angle"})
+        profile = self._profile(0)
+        for campaign_id, status in (
+            (this_campaign.id, "found"),
+            (other_campaign.id, "sent"),
+        ):
+            db.upsert_contact(
+                {
+                    "campaign_id": campaign_id,
+                    "name": profile.name,
+                    "profile_url": profile.profile_url,
+                    "status": status,
+                }
+            )
+        self._wire(auto, [(profile, "connect")], monkeypatch)
+
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
+        auto.send_connection_requests = AsyncMock()
+
+        result = await auto.search_and_connect(this_campaign, limit=10)
+
+        auto._attempt_connect.assert_not_called()
+        assert result["existing"] == 1
 
     @pytest.mark.asyncio
     async def test_pending_card_is_recorded_and_skipped(
@@ -4725,9 +4966,7 @@ class TestSearchAndConnect:
             monkeypatch,
         )
 
-        auto._attempt_connect = AsyncMock(
-            return_value=ConnectResult("sent", total_today=1)
-        )
+        auto._attempt_connect = AsyncMock(return_value=ConnectResult("sent", total_today=1))
         fallback = AsyncMock(
             return_value={"sent": 0, "failed": 0, "existing": 0, "total_processed": 0}
         )
@@ -4743,9 +4982,7 @@ class TestSearchAndConnect:
         assert any("limit reached" in m.lower() for m in messages)
 
     @pytest.mark.asyncio
-    async def test_prior_run_at_cap_sends_nothing(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_prior_run_at_cap_sends_nothing(self, mock_linkedin_automation, monkeypatch):
         """A cap reached by a prior run blocks the card path before any send."""
         auto = mock_linkedin_automation
         db = auto.db_manager
@@ -4767,9 +5004,7 @@ class TestSearchAndConnect:
         assert db.get_daily_connection_count(today) == 2
 
     @pytest.mark.asyncio
-    async def test_inline_captcha_on_results_stops_run(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_inline_captcha_on_results_stops_run(self, mock_linkedin_automation, monkeypatch):
         """An inline CAPTCHA on the results page stops before reading any card."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
         auto = mock_linkedin_automation
@@ -4871,9 +5106,7 @@ class TestModalNotFoundCircuitBreaker:
         return [cls._profile(i) for i in range(n)]
 
     @pytest.mark.asyncio
-    async def test_card_pass_aborts_after_threshold(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_card_pass_aborts_after_threshold(self, mock_linkedin_automation, monkeypatch):
         from exceptions import LinkedInAutomationError
 
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
@@ -4899,9 +5132,7 @@ class TestModalNotFoundCircuitBreaker:
         assert len(pairs) == 6  # sanity: the pool had more cards than the threshold
 
     @pytest.mark.asyncio
-    async def test_card_pass_streak_resets_on_a_send(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_card_pass_streak_resets_on_a_send(self, mock_linkedin_automation, monkeypatch):
         """A real send between modal_not_found runs resets the streak, so a
         run that is mostly-but-not-entirely unproductive does not abort."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
@@ -4929,9 +5160,7 @@ class TestModalNotFoundCircuitBreaker:
         assert result["failed"] == 8
 
     @pytest.mark.asyncio
-    async def test_profile_pass_aborts_after_threshold(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_profile_pass_aborts_after_threshold(self, mock_linkedin_automation, monkeypatch):
         """The profile-page loop (send_connection_requests) enforces its own
         independent streak."""
         from exceptions import LinkedInAutomationError
@@ -4943,9 +5172,7 @@ class TestModalNotFoundCircuitBreaker:
         auto._find_connect_control = AsyncMock(return_value=(button, "connect"))
         auto._attempt_connect = AsyncMock(return_value=ConnectResult("modal_not_found"))
 
-        with patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ):
+        with patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
             with pytest.raises(LinkedInAutomationError, match="modal not found"):
                 await auto.send_connection_requests(campaign, self._profiles(6))
 
@@ -4967,9 +5194,7 @@ class TestModalNotFoundCircuitBreaker:
         auto._find_connect_control = AsyncMock(return_value=(button, "connect"))
         auto._attempt_connect = AsyncMock(return_value=ConnectResult("modal_not_found"))
 
-        with patch(
-            "automation.interactions.detect_captcha", new=AsyncMock(return_value=False)
-        ):
+        with patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
             with pytest.raises(LinkedInAutomationError, match="modal not found"):
                 await auto.send_connection_requests(
                     campaign,
@@ -4995,9 +5220,7 @@ class TestModalNotFoundCircuitBreaker:
         campaign = auto.db_manager.create_campaign({"name": "Modal"})
         # 4 cards with a Connect control (all modal_not_found) + 1 with no
         # control at all (deferred straight to the profile-page fallback).
-        cards = [(self._profile(i), "connect") for i in range(4)] + [
-            (self._profile(4), "none")
-        ]
+        cards = [(self._profile(i), "connect") for i in range(4)] + [(self._profile(4), "none")]
         self._wire(auto, cards, monkeypatch)
         auto._attempt_connect = AsyncMock(return_value=ConnectResult("modal_not_found"))
         fallback = AsyncMock(
@@ -5025,9 +5248,7 @@ class TestCooperativeCancellation:
     _wire = TestSearchAndConnect._wire
 
     @pytest.mark.asyncio
-    async def test_preset_stop_sends_nothing(
-        self, mock_linkedin_automation, monkeypatch
-    ):
+    async def test_preset_stop_sends_nothing(self, mock_linkedin_automation, monkeypatch):
         """A stop set before the loop starts sends nothing and never drives
         the browser, but still returns the normal (all-zero) summary."""
         monkeypatch.setenv("DAILY_CONNECTION_LIMIT", "20")
@@ -5038,8 +5259,10 @@ class TestCooperativeCancellation:
         stop = threading.Event()
         stop.set()
         messages = []
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign,
                 self._profiles(3),
@@ -5076,8 +5299,10 @@ class TestCooperativeCancellation:
             if "2/20 used today" in str(message):
                 stop.set()
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign,
                 self._profiles(5),
@@ -5113,8 +5338,10 @@ class TestCooperativeCancellation:
             if "1/20 used today" in str(message):
                 stop.set()
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign,
                 self._profiles(3),
@@ -5126,8 +5353,7 @@ class TestCooperativeCancellation:
         assert result["stopped_reason"] == "cancelled"
         # The 77s inter-connection wait (77000 ms) was never awaited.
         delays = [
-            call.args[0]
-            for call in mock_linkedin_automation.page.wait_for_timeout.call_args_list
+            call.args[0] for call in mock_linkedin_automation.page.wait_for_timeout.call_args_list
         ]
         assert 77000 not in delays
 
@@ -5168,8 +5394,10 @@ class TestCooperativeCancellation:
 
         mock_linkedin_automation.page.wait_for_timeout = AsyncMock(side_effect=_wait)
 
-        with patch("automation.linkedin.random_wait", new=AsyncMock()), \
-             patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)):
+        with (
+            patch("automation.linkedin.random_wait", new=AsyncMock()),
+            patch("automation.interactions.detect_captcha", new=AsyncMock(return_value=False)),
+        ):
             result = await mock_linkedin_automation.send_connection_requests(
                 campaign,
                 self._profiles(3),
@@ -5201,8 +5429,7 @@ class TestCooperativeCancellation:
         # A no-control card first so the fallback pass would have work to do.
         self._wire(
             auto,
-            [(self._profile(0), "none")]
-            + [(self._profile(i), "connect") for i in (1, 2)],
+            [(self._profile(0), "none")] + [(self._profile(i), "connect") for i in (1, 2)],
             monkeypatch,
         )
 
@@ -5260,10 +5487,7 @@ class TestParseCardProfile:
 
     def test_blank_name_returns_none(self):
         # First line is only the degree marker → no usable name.
-        assert (
-            LinkedInAutomation._parse_card_profile("https://x/in/y/", "• 2º\nfoo")
-            is None
-        )
+        assert LinkedInAutomation._parse_card_profile("https://x/in/y/", "• 2º\nfoo") is None
 
 
 @pytest.mark.unit
@@ -5317,9 +5541,7 @@ class TestExtractProfileCards:
         assert handle is card
 
     @pytest.mark.asyncio
-    async def test_absolute_href_query_stripped_and_passed_through(
-        self, mock_linkedin_automation
-    ):
+    async def test_absolute_href_query_stripped_and_passed_through(self, mock_linkedin_automation):
         auto = mock_linkedin_automation
         card = self._card("https://www.linkedin.com/in/bob/?miniProfileUrn=x")
         auto._enumerate_card_handles = AsyncMock(return_value=[card])
@@ -5348,6 +5570,21 @@ class TestExtractProfileCards:
         assert len(pairs) == 1
 
     @pytest.mark.asyncio
+    async def test_equivalent_profile_url_aliases_are_deduped(self, mock_linkedin_automation):
+        auto = mock_linkedin_automation
+        auto._enumerate_card_handles = AsyncMock(
+            return_value=[
+                self._card("/in/Jane?trk=one"),
+                self._card("https://es.linkedin.com/in/Jane/#details"),
+            ]
+        )
+
+        pairs = await auto._extract_profile_cards()
+
+        assert len(pairs) == 1
+        assert pairs[0][0].profile_url == "https://www.linkedin.com/in/Jane/"
+
+    @pytest.mark.asyncio
     async def test_detached_handle_is_skipped(self, mock_linkedin_automation):
         auto = mock_linkedin_automation
         good = self._card("/in/jane/")
@@ -5357,6 +5594,4 @@ class TestExtractProfileCards:
 
         pairs = await auto._extract_profile_cards()
         # The detached card is skipped; the live one still harvests.
-        assert [p.profile_url for p, _ in pairs] == [
-            "https://www.linkedin.com/in/jane/"
-        ]
+        assert [p.profile_url for p, _ in pairs] == ["https://www.linkedin.com/in/jane/"]

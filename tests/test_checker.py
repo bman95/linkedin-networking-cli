@@ -16,6 +16,7 @@ from automation.checker import (
     _get_connection_limit,
     smart_connection_checker,
 )
+from database.models import ContactStatus
 
 
 @pytest.fixture(autouse=True)
@@ -26,13 +27,12 @@ def _stub_navigate_guarded(monkeypatch):
     it is a thin pass-through (still calling page.goto, so existing goto-based
     assertions keep working) unless a test overrides it to raise.
     """
+
     async def _navigate(page, url, **kwargs):
         await page.goto(url)
         return page
 
-    monkeypatch.setattr(
-        "automation.checker.navigate_guarded", AsyncMock(side_effect=_navigate)
-    )
+    monkeypatch.setattr("automation.checker.navigate_guarded", AsyncMock(side_effect=_navigate))
 
 
 def _automation(authenticated=True, pending=None):
@@ -100,15 +100,22 @@ def _set_limit(automation, limit):
 @pytest.mark.unit
 class TestCleanProfileUrl:
     def test_strips_query_and_fragment(self):
-        assert _clean_profile_url(
-            "https://www.linkedin.com/in/jane/?foo=1#bar"
-        ) == "https://www.linkedin.com/in/jane/"
+        assert (
+            _clean_profile_url("https://www.linkedin.com/in/jane/?foo=1#bar")
+            == "https://www.linkedin.com/in/jane/"
+        )
 
     def test_adds_trailing_slash(self):
         assert _clean_profile_url("https://www.linkedin.com/in/jane").endswith("/")
 
     def test_expands_relative_path(self):
         assert _clean_profile_url("/in/jane/") == "https://www.linkedin.com/in/jane/"
+
+    def test_normalizes_scheme_and_linkedin_subdomain(self):
+        assert (
+            _clean_profile_url("http://es.linkedin.com/in/jane?trk=one#details")
+            == "https://www.linkedin.com/in/jane/"
+        )
 
     def test_empty(self):
         assert _clean_profile_url("") == ""
@@ -150,8 +157,7 @@ class TestSmartChecker:
         automation = _automation(pending=[])
         await smart_connection_checker(automation, 1)
         queried = {
-            call.args[1]
-            for call in automation.db_manager.get_contacts_by_status.call_args_list
+            call.args[1] for call in automation.db_manager.get_contacts_by_status.call_args_list
         }
         assert "sent" in queried
         assert "possibly_sent" in queried
@@ -164,20 +170,19 @@ class TestChallengeSafety:
     loop hammer keypresses against it."""
 
     @pytest.mark.asyncio
-    async def test_post_navigation_captcha_raises_instead_of_clean_empty(
-        self, monkeypatch
-    ):
+    async def test_post_navigation_captcha_raises_instead_of_clean_empty(self, monkeypatch):
         from exceptions import CaptchaDetectedException
 
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent",
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
-        monkeypatch.setattr(
-            "automation.checker.detect_captcha", AsyncMock(return_value=True)
-        )
+        monkeypatch.setattr("automation.checker.detect_captcha", AsyncMock(return_value=True))
 
         with pytest.raises(CaptchaDetectedException):
             await smart_connection_checker(automation, 1)
@@ -189,15 +194,16 @@ class TestChallengeSafety:
         automation.page.keyboard.press.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_mid_scroll_captcha_raises_before_hammering_keypresses(
-        self, monkeypatch
-    ):
+    async def test_mid_scroll_captcha_raises_before_hammering_keypresses(self, monkeypatch):
         """A challenge that appears AFTER the initial landing (e.g. between
         scroll rounds) is caught before that round's keypress-mashing."""
         from exceptions import CaptchaDetectedException
 
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent",
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -215,15 +221,16 @@ class TestChallengeSafety:
         automation.page.keyboard.press.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_navigation_challenge_raises_and_marks_compromised(
-        self, monkeypatch
-    ):
+    async def test_navigation_challenge_raises_and_marks_compromised(self, monkeypatch):
         """A URL-level challenge bounce from the guarded navigation is
         re-raised (not swallowed into a clean-empty result) too."""
         from exceptions import NotAuthenticatedException
 
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent",
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -241,9 +248,7 @@ class TestChallengeSafety:
         automation._mark_session_compromised.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_enrichment_tab_challenge_raises_and_marks_compromised(
-        self, monkeypatch
-    ):
+    async def test_enrichment_tab_challenge_raises_and_marks_compromised(self, monkeypatch):
         """A checkpoint hit while enriching an accepted contact's info opens a
         NEW tab (_update_accepted_connection) and previously raised no typed
         exception at all: the raw goto never checked the landing, and a broad
@@ -255,14 +260,16 @@ class TestChallengeSafety:
 
         url = "https://www.linkedin.com/in/jane/"
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent", profile_url=url,
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
+            profile_url=url,
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(url)]
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(url)])
         new_page = AsyncMock()
         automation.context.new_page = AsyncMock(return_value=new_page)
 
@@ -275,9 +282,7 @@ class TestChallengeSafety:
             await page.goto(target_url)
             return page
 
-        monkeypatch.setattr(
-            "automation.checker.navigate_guarded", AsyncMock(side_effect=_navigate)
-        )
+        monkeypatch.setattr("automation.checker.navigate_guarded", AsyncMock(side_effect=_navigate))
 
         with pytest.raises(CaptchaDetectedException):
             await smart_connection_checker(automation, 1)
@@ -287,9 +292,7 @@ class TestChallengeSafety:
         automation.db_manager.update_contact.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_enrichment_tab_in_page_captcha_raises_and_marks_compromised(
-        self, monkeypatch
-    ):
+    async def test_enrichment_tab_in_page_captcha_raises_and_marks_compromised(self, monkeypatch):
         """A CAPTCHA can render on the enrichment tab without a URL bounce
         (navigate_guarded's landing check only catches URL-level challenges)
         — detect_captcha must be checked on the tab itself too, or a
@@ -300,14 +303,16 @@ class TestChallengeSafety:
 
         url = "https://www.linkedin.com/in/jane/"
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent", profile_url=url,
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
+            profile_url=url,
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(url)]
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(url)])
         new_page = _new_tab()
         automation.context.new_page = AsyncMock(return_value=new_page)
 
@@ -335,14 +340,16 @@ class TestChallengeSafety:
 
         url = "https://www.linkedin.com/in/jane/"
         contact = SimpleNamespace(
-            id=1, campaign_id=1, name="Jane", status="sent", profile_url=url,
+            id=1,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
+            profile_url=url,
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(url)]
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(url)])
         new_page = _new_tab()
         automation.context.new_page = AsyncMock(return_value=new_page)
 
@@ -407,9 +414,10 @@ class TestCooperativeStop:
 class TestCleanProfileUrlFragmentOnly:
     def test_strips_fragment_without_query(self):
         # No "?" in the URL, so the fragment ("#") branch runs.
-        assert _clean_profile_url(
-            "https://www.linkedin.com/in/jane#about"
-        ) == "https://www.linkedin.com/in/jane/"
+        assert (
+            _clean_profile_url("https://www.linkedin.com/in/jane#about")
+            == "https://www.linkedin.com/in/jane/"
+        )
 
 
 @pytest.mark.unit
@@ -422,25 +430,23 @@ class TestSmartCheckerWalk:
     @pytest.mark.asyncio
     async def test_walk_with_no_connection_cards_returns_zeros(self):
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
         automation.page.query_selector_all = AsyncMock(return_value=[])
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         assert result == {"checked": 0, "newly_accepted": 0, "updated": 0}
         automation.page.goto.assert_awaited()
 
     @pytest.mark.asyncio
     async def test_walk_marks_accepted_and_enriches_contact(self, monkeypatch):
         url = "https://www.linkedin.com/in/jane/"
-        contact = SimpleNamespace(
-            id=7, campaign_id=1, name="Jane", status="sent", profile_url=url
-        )
+        contact = SimpleNamespace(id=7, campaign_id=1, name="Jane", status="sent", profile_url=url)
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         # A "Recently added" element to focus, then one matching connection card
@@ -462,9 +468,13 @@ class TestSmartCheckerWalk:
         automation.context.new_page = AsyncMock(return_value=_new_tab())
         monkeypatch.setattr(
             "automation.checker.get_contact_info",
-            AsyncMock(return_value={
-                "email": "j@x.com", "phone": "555", "address": "NYC",
-            }),
+            AsyncMock(
+                return_value={
+                    "email": "j@x.com",
+                    "phone": "555",
+                    "address": "NYC",
+                }
+            ),
         )
         result = await smart_connection_checker(automation, 1)
         assert result == {"checked": 1, "newly_accepted": 1, "updated": 1}
@@ -472,8 +482,7 @@ class TestSmartCheckerWalk:
         contact_id, update = automation.db_manager.update_contact.call_args[0]
         assert contact_id == 7
         assert update["status"] == "accepted"
-        assert update["email"] == "j@x.com"
-        assert update["phone"] == "555"
+        assert update["contact_info"] == '{"email": "j@x.com", "phone": "555"}'
         assert "NYC" in update["notes"]
         # Stale Campaign.total_accepted fix: the affected campaign's stats are
         # refreshed after the reconciliation pass.
@@ -484,19 +493,17 @@ class TestSmartCheckerWalk:
         limit_url = "https://www.linkedin.com/in/bob/"
         limit = SimpleNamespace(name="Bob", profile_url=limit_url)
         pending = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[pending])
         _set_limit(automation, limit)
         automation.page.query_selector = AsyncMock(return_value=None)
         # The limit marker appears in the list; the walk must stop at it.
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(limit_url)]
-        )
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(limit_url)])
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         # Bob is the stop marker, not a pending contact -> nothing accepted.
         assert result["checked"] == 0
         assert result["newly_accepted"] == 0
@@ -514,7 +521,9 @@ class TestSmartCheckerWalk:
         limit_url = "https://www.linkedin.com/in/bob/"
         limit = SimpleNamespace(name="Bob", profile_url=limit_url)
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -523,13 +532,10 @@ class TestSmartCheckerWalk:
         # A short list (5 cards, marker absent) that never changes.
         automation.page.query_selector_all = AsyncMock(
             return_value=[
-                _connection_el(f"https://www.linkedin.com/in/other{i}/")
-                for i in range(5)
+                _connection_el(f"https://www.linkedin.com/in/other{i}/") for i in range(5)
             ]
         )
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         # Round 1 was productive, then three confirming empty rounds: the
         # short-page exit was skipped (marker pending) in favor of the
         # confirmed end of list.
@@ -541,20 +547,18 @@ class TestSmartCheckerWalk:
         """Zero cards with a stop marker expected is anomalous (the marker
         contact should be in the list) — an inconclusive exit, flagged
         truncated (issue #59 #3)."""
-        limit = SimpleNamespace(
-            name="Bob", profile_url="https://www.linkedin.com/in/bob/"
-        )
+        limit = SimpleNamespace(name="Bob", profile_url="https://www.linkedin.com/in/bob/")
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, limit)
         automation.page.query_selector = AsyncMock(return_value=None)
         automation.page.query_selector_all = AsyncMock(return_value=[])
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         assert result.get("truncated") is True
 
     @pytest.mark.asyncio
@@ -564,11 +568,11 @@ class TestSmartCheckerWalk:
         the checker must not add 'truncated' on top (issue #59 #3)."""
         import threading
 
-        limit = SimpleNamespace(
-            name="Bob", profile_url="https://www.linkedin.com/in/bob/"
-        )
+        limit = SimpleNamespace(name="Bob", profile_url="https://www.linkedin.com/in/bob/")
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -586,7 +590,9 @@ class TestSmartCheckerWalk:
         against a marker that can never be reached (issue #59 review)."""
         limit = SimpleNamespace(name="Bob", profile_url="")
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -594,9 +600,7 @@ class TestSmartCheckerWalk:
         automation.page.query_selector = AsyncMock(return_value=None)
         # The empty-page exit: truncated under a phantom marker, clean without.
         automation.page.query_selector_all = AsyncMock(return_value=[])
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         assert "truncated" not in result
 
     @pytest.mark.asyncio
@@ -609,7 +613,9 @@ class TestSmartCheckerWalk:
         limit_url = "https://www.linkedin.com/in/bob/"
         limit = SimpleNamespace(name="Bob", profile_url=limit_url)
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -620,13 +626,10 @@ class TestSmartCheckerWalk:
         # confirms the end via consecutive empty rounds. Bob never appears.
         automation.page.query_selector_all = AsyncMock(
             return_value=[
-                _connection_el(f"https://www.linkedin.com/in/other{i}/")
-                for i in range(10)
+                _connection_el(f"https://www.linkedin.com/in/other{i}/") for i in range(10)
             ]
         )
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=lambda m: None
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
         assert "truncated" not in result
 
     @pytest.mark.asyncio
@@ -635,11 +638,11 @@ class TestSmartCheckerWalk:
         guaranteed trailing slash, while page-side URLs are normalized to have
         one — the marker must be normalized too or it silently never matches
         (review finding on issue #59)."""
-        limit = SimpleNamespace(
-            name="Bob", profile_url="https://www.linkedin.com/in/bob"
-        )
+        limit = SimpleNamespace(name="Bob", profile_url="https://www.linkedin.com/in/bob")
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -649,22 +652,21 @@ class TestSmartCheckerWalk:
         automation.page.query_selector_all = AsyncMock(
             return_value=[_connection_el("https://www.linkedin.com/in/bob/")]
         )
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=messages.append
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=messages.append)
         assert any("Reached connection limit" in m for m in messages)
         assert "truncated" not in result
 
     @pytest.mark.asyncio
-    async def test_pending_contact_matches_despite_db_url_missing_trailing_slash(
-        self, monkeypatch
-    ):
+    async def test_pending_contact_matches_despite_db_url_missing_trailing_slash(self, monkeypatch):
         """The acceptance sweep's own lookup must normalize DB-stored URLs
         the same way the marker is normalized: a pending contact stored
         without the trailing slash still matches its (normalized) page-side
         card (review finding on issue #59)."""
         contact = SimpleNamespace(
-            id=3, campaign_id=1, name="Jane", status="sent",
+            id=3,
+            campaign_id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane",  # no slash
         )
         automation = _automation(pending=[contact])
@@ -674,9 +676,7 @@ class TestSmartCheckerWalk:
             return_value=[_connection_el("https://www.linkedin.com/in/jane/")]
         )
         automation.context.new_page = AsyncMock(return_value=_new_tab())
-        monkeypatch.setattr(
-            "automation.checker.get_contact_info", AsyncMock(return_value={})
-        )
+        monkeypatch.setattr("automation.checker.get_contact_info", AsyncMock(return_value={}))
         result = await smart_connection_checker(automation, 1)
         assert result["checked"] == 1
         assert result["newly_accepted"] == 1
@@ -690,21 +690,17 @@ class TestSmartCheckerWalk:
         only several consecutive empty rounds do. A lazy-load that catches up
         on a later round still gets its new cards picked up (issue #59 #2)."""
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
 
-        same_10 = [
-            _connection_el(f"https://www.linkedin.com/in/other{i}/")
-            for i in range(10)
-        ]
-        extra_5 = [
-            _connection_el(f"https://www.linkedin.com/in/more{i}/")
-            for i in range(5)
-        ]
+        same_10 = [_connection_el(f"https://www.linkedin.com/in/other{i}/") for i in range(10)]
+        extra_5 = [_connection_el(f"https://www.linkedin.com/in/more{i}/") for i in range(5)]
         # Round 1: 10 new cards. Round 2: the same 10 (a stalled lazy-load —
         # zero new). Round 3: the lazy-load caught up and the same 10 plus 5
         # more new cards appear. The old single-round terminator would have
@@ -729,54 +725,107 @@ class TestSmartCheckerWalk:
         swallowed into a clean-looking zero-stat result (issue #59 #1): a
         crashed check must not report as green "success"."""
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
         automation.page.goto = AsyncMock(side_effect=RuntimeError("nav boom"))
         with pytest.raises(RuntimeError, match="nav boom"):
-            await smart_connection_checker(
-                automation, 1, progress_callback=lambda m: None
-            )
+            await smart_connection_checker(automation, 1, progress_callback=lambda m: None)
 
     @pytest.mark.asyncio
     async def test_update_swallows_enrichment_error(self):
         """A failure while enriching the accepted contact is caught, not raised."""
         url = "https://www.linkedin.com/in/jane/"
         contact = SimpleNamespace(
-            id=9, campaign_id=1, name="Jane", status="possibly_sent", profile_url=url,
+            id=9,
+            campaign_id=1,
+            name="Jane",
+            status="possibly_sent",
+            profile_url=url,
         )
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(url)]
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(url)])
         automation.context.new_page = AsyncMock(side_effect=RuntimeError("no page"))
         result = await smart_connection_checker(automation, 1)
-        # The card matched (counted) but enrichment failed, so no DB update.
+        # The card matched, but a failed enrichment is not an accepted/update
+        # success until the database write completes.
         assert result["checked"] == 1
+        assert result["newly_accepted"] == 0
+        assert result["updated"] == 0
         automation.db_manager.update_contact.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_update_closes_tab_when_enrichment_fails(self):
         """The enrichment tab is closed even when goto blows up (no tab leak)."""
         url = "https://www.linkedin.com/in/jane/"
-        contact = SimpleNamespace(
-            id=5, campaign_id=1, name="Jane", status="sent", profile_url=url
-        )
+        contact = SimpleNamespace(id=5, campaign_id=1, name="Jane", status="sent", profile_url=url)
         automation = _automation(pending=[contact])
         _set_limit(automation, None)
         automation.page.query_selector = AsyncMock(return_value=None)
-        automation.page.query_selector_all = AsyncMock(
-            return_value=[_connection_el(url)]
-        )
+        automation.page.query_selector_all = AsyncMock(return_value=[_connection_el(url)])
         new_page = AsyncMock()
         new_page.goto = AsyncMock(side_effect=RuntimeError("nav boom"))
         automation.context.new_page = AsyncMock(return_value=new_page)
-        await smart_connection_checker(automation, 1)
+        result = await smart_connection_checker(automation, 1)
         new_page.close.assert_awaited_once()
         automation.db_manager.update_contact.assert_not_called()
+        assert result["newly_accepted"] == 0
+        assert result["updated"] == 0
+
+    @pytest.mark.asyncio
+    async def test_acceptance_and_scraped_contact_info_commit_together(
+        self, db_manager, monkeypatch
+    ):
+        """The real SQLModel schema accepts enrichment and commits acceptance.
+
+        A MagicMock database previously let the checker pass non-existent
+        ``email`` and ``phone`` model fields. This integration seam exercises
+        the actual update transaction and the caller's result accounting.
+        """
+        campaign = db_manager.create_campaign({"name": "Acceptance"})
+        contact = db_manager.create_contact(
+            {
+                "campaign_id": campaign.id,
+                "name": "Jane",
+                "profile_url": "https://www.linkedin.com/in/jane/",
+                "status": ContactStatus.SENT,
+                "contact_info": '{"website": "https://jane.example"}',
+            }
+        )
+        automation = _automation(pending=[contact])
+        automation.db_manager = db_manager
+        automation.page.query_selector_all = AsyncMock(
+            return_value=[_connection_el(contact.profile_url)]
+        )
+        automation.context.new_page = AsyncMock(return_value=_new_tab())
+        monkeypatch.setattr(
+            "automation.checker.get_contact_info",
+            AsyncMock(
+                return_value={
+                    "email": "jane@example.com",
+                    "phone": "+34 555",
+                    "address": "Madrid",
+                }
+            ),
+        )
+
+        result = await smart_connection_checker(automation, campaign.id)
+
+        assert result == {"checked": 1, "newly_accepted": 1, "updated": 1}
+        reloaded = db_manager.get_contact(contact.id)
+        assert reloaded.status == ContactStatus.ACCEPTED
+        assert reloaded.connection_accepted_at is not None
+        assert reloaded.get_contact_info() == {
+            "website": "https://jane.example",
+            "email": "jane@example.com",
+            "phone": "+34 555",
+        }
+        assert reloaded.notes == "Address: Madrid"
 
     @pytest.mark.asyncio
     async def test_walk_without_limit_terminates_at_end_of_list(self):
@@ -786,7 +835,9 @@ class TestSmartCheckerWalk:
         it looped forever before the guards existed) — and the result is NOT
         flagged as truncated: the whole list was seen."""
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -794,14 +845,11 @@ class TestSmartCheckerWalk:
         automation.page.query_selector = AsyncMock(return_value=None)
         automation.page.query_selector_all = AsyncMock(
             return_value=[
-                _connection_el(f"https://www.linkedin.com/in/other{i}/")
-                for i in range(10)
+                _connection_el(f"https://www.linkedin.com/in/other{i}/") for i in range(10)
             ]
         )
         messages = []
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=messages.append
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=messages.append)
         assert result == {"checked": 0, "newly_accepted": 0, "updated": 0}
         assert "truncated" not in result
         assert any("end of connections list" in m.lower() for m in messages)
@@ -815,7 +863,9 @@ class TestSmartCheckerWalk:
         backstop, and the result is flagged truncated so callers can tell an
         incomplete check from a complete one."""
         contact = SimpleNamespace(
-            id=1, name="Jane", status="sent",
+            id=1,
+            name="Jane",
+            status="sent",
             profile_url="https://www.linkedin.com/in/jane/",
         )
         automation = _automation(pending=[contact])
@@ -828,14 +878,11 @@ class TestSmartCheckerWalk:
             calls["n"] += 1
             base = calls["n"] * 100
             return [
-                _connection_el(f"https://www.linkedin.com/in/other{base + i}/")
-                for i in range(10)
+                _connection_el(f"https://www.linkedin.com/in/other{base + i}/") for i in range(10)
             ]
 
         automation.page.query_selector_all = AsyncMock(side_effect=_fresh_cards)
         messages = []
-        result = await smart_connection_checker(
-            automation, 1, progress_callback=messages.append
-        )
+        result = await smart_connection_checker(automation, 1, progress_callback=messages.append)
         assert result.get("truncated") is True
         assert any("maximum scroll rounds" in m.lower() for m in messages)

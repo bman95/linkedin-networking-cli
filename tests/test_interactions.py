@@ -116,9 +116,7 @@ class TestIsTrueLimit:
         # No icon, but the header carries the real-limit wording -> True via the
         # header-text fallback candidates.
         icon_css = sel.LIMIT_TRUE_MARKER.anchor
-        header_el = _element(
-            inner_text="Has alcanzado el límite semanal de invitaciones"
-        )
+        header_el = _element(inner_text="Has alcanzado el límite semanal de invitaciones")
 
         async def query(css):
             return None if css == icon_css else header_el
@@ -214,9 +212,7 @@ class TestMouseMoveAndClick:
     async def test_move_to_and_click_clicks_after_moving(self):
         page = self._page_with_mouse()
         element = AsyncMock()
-        element.bounding_box = AsyncMock(
-            return_value={"x": 0, "y": 0, "width": 10, "height": 10}
-        )
+        element.bounding_box = AsyncMock(return_value={"x": 0, "y": 0, "width": 10, "height": 10})
         element.click = AsyncMock()
 
         with patch("automation.interactions.asyncio.sleep", new=AsyncMock()):

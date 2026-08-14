@@ -5,10 +5,10 @@ stylesheet, wires the command palette, and routes to the screens. The screens
 themselves live under ``tui.screens``; the design tokens live in ``tui.theme``
 and the layout in ``app.tcss`` — one source of truth each.
 
-The app reuses the existing business logic untouched: ``AppSettings`` for the DB
-path and ``DatabaseManager`` for reads. Every shipped screen is read-only, so the
-TUI needs no LinkedIn credentials and no browser, and stays driveable in the
-Textual headless harness.
+The app reuses the existing business logic: ``AppSettings`` for configuration
+and ``DatabaseManager`` for reads and user-initiated campaign mutations. Browser
+side effects remain behind explicit run confirmations, so the shell stays
+driveable in the Textual headless harness.
 
 ``HomeScreen`` (the launcher) and ``CampaignsScreen`` are re-exported here so
 importers (and tests) have a single stable entry point.
