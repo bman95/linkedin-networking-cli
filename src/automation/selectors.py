@@ -212,23 +212,55 @@ class Selector:
 # ---------------------------------------------------------------------------
 
 # --- Login form ---
-LOGIN_USERNAME = Selector("login_username", ["input#username"])
-LOGIN_PASSWORD = Selector("login_password", ["input#password"])
-LOGIN_SUBMIT = Selector("login_submit", ["button[type=submit]"])
+# LinkedIn's SDUI now uses obfuscated IDs (e.g. ``«Refvukejj35655j6»``) for
+# login inputs, so the old ``input#username`` / ``input#password`` selectors
+# no longer match.  ``input[type='email']`` / ``input[type='password']`` are
+# type-based and survive ID churn.  The legacy ID candidates are kept as
+# fallbacks in case a future LinkedIn build restores stable IDs.
+# The submit button is ``type='button'`` (not ``submit``) and identified by
+# its visible text, which varies by locale; all known variants are listed as
+# co-equal primaries.
+LOGIN_USERNAME = Selector(
+    "login_username",
+    ["input[type='email']", "input#username"],
+)
+LOGIN_PASSWORD = Selector(
+    "login_password",
+    ["input[type='password']", "input#password"],
+)
+LOGIN_SUBMIT = Selector(
+    "login_submit",
+    [
+        "button[type='submit']",
+        "button[type='button']:has-text('Sign in')",
+        "button[type='button']:has-text('Iniciar sesión')",
+    ],
+    primary_count=3,
+)
 
 # --- Logged-in navigation landmark ---
 # The "Me" control in the global nav only renders for an authenticated session,
 # so it is the DOM proof that a login actually succeeded (vs. landing on a soft
 # block served from a non-login URL, which a URL-only check would misread as
-# logged in). ``data-test-global-nav-item='me'`` is the stable anchor; the
-# member photo class is the legacy/fallback rendering.
+# logged in).
+#
+# LinkedIn's SDUI has removed the legacy ``data-test-global-nav-item='me'``
+# and ``global-nav__me-photo`` / ``global-nav__me`` class hooks entirely.
+# The primary anchor is now ``[data-testid='primary-nav']`` (a stable test-id
+# that survives class churn) combined with a text-variant button inside it.
+# The button text is locale-dependent ("Yo" in ES, "Me" in EN); both are
+# listed as co-equal primaries.  Legacy candidates are kept as fallbacks for
+# older LinkedIn builds or future rollbacks.
 GLOBAL_NAV_ME = Selector(
     "global_nav_me",
     [
+        "[data-testid='primary-nav'] button:has-text('Yo')",
+        "[data-testid='primary-nav'] button:has-text('Me')",
         "[data-test-global-nav-item='me']",
         "img.global-nav__me-photo",
         "div.global-nav__me",
     ],
+    primary_count=2,
 )
 
 # --- Unexpected blocking overlay ---

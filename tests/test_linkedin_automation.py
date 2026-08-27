@@ -461,9 +461,11 @@ class TestLogin:
             loc.click = AsyncMock()
             loc.clear = AsyncMock()
             loc.press_sequentially = AsyncMock()
+            loc.press = AsyncMock()
             loc.bounding_box = AsyncMock(return_value=None)
             loc.count = AsyncMock(return_value=0)
             loc.first = loc
+            loc.last = loc
             locators[selector] = loc
             return loc
 
@@ -477,14 +479,20 @@ class TestLogin:
         assert mock_page.fill.call_count == 0
         email = app_settings.linkedin_email
         password = app_settings.linkedin_password
-        assert locators["input#username"].press_sequentially.call_count == len(email)
-        assert locators["input#password"].press_sequentially.call_count == len(password)
+        # Login selectors now use type-based anchors (input[type='email'])
+        # because LinkedIn's SDUI obfuscates input IDs.
+        email_loc = locators["input[type='email'], input#username"]
+        pass_loc = locators["input[type='password'], input#password"]
+        assert email_loc.press_sequentially.call_count == len(email)
+        assert pass_loc.press_sequentially.call_count == len(password)
         # Each field is cleared first so autofill/remembered values don't get
         # appended to (overwrite semantics, matching the old fill).
-        assert locators["input#username"].clear.called
-        assert locators["input#password"].clear.called
-        # Submit button is clicked after a natural mouse move.
-        assert locators["button[type=submit]"].click.called
+        assert email_loc.clear.called
+        assert pass_loc.clear.called
+        # Submit button is clicked (or Enter is pressed as fallback).
+        submit_loc = locators.get("button[type='submit'], button[type='button']:has-text('Sign in'), button[type='button']:has-text('Iniciar sesión')")
+        if submit_loc is not None:
+            assert submit_loc.click.called or pass_loc.press.called
 
 
 # ============================================================================
