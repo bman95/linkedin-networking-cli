@@ -26,8 +26,8 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/bman95/linkedin-networking-cli"
-Issues = "https://github.com/bman95/linkedin-networking-cli/issues"
+Repository = "https://github.com/byfrias/linkedin-networking-cli"
+Issues = "https://github.com/byfrias/linkedin-networking-cli/issues"
 
 [project.optional-dependencies]
 dev = [
