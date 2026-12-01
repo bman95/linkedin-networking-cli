@@ -10,6 +10,11 @@ Mirrors ``linkedin_tui.py``'s bootstrap: logging is initialized before
 importing app modules.
 """
 
+# Load .env file before anything else so credentials are available to settings.
+from dotenv import load_dotenv
+
+load_dotenv()
+
 import argparse
 import os
 import sys

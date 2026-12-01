@@ -7,6 +7,11 @@ app modules. Imports resolve via the installed package (``uv sync`` / the built
 wheel), so no manual ``sys.path`` juggling is needed.
 """
 
+# Load .env file before anything else so credentials are available to settings.
+from dotenv import load_dotenv
+
+load_dotenv()
+
 # Initialize logging system first
 from utils.logging import LoggerSetup
 

@@ -27,3 +27,7 @@ htmlcov/
 
 # Claude Code ephemeral worktrees (linked git worktrees, not project content)
 .claude/worktrees/
+
+
+# Variables de entorno
+.env

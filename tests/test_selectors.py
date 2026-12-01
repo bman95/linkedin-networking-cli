@@ -236,14 +236,17 @@ class TestRegistryShape:
     ordering and ES/EN variants."""
 
     def test_login_selectors_present(self):
-        assert selectors.LOGIN_USERNAME.css == "input#username"
-        assert selectors.LOGIN_PASSWORD.css == "input#password"
-        assert selectors.LOGIN_SUBMIT.css == "button[type=submit]"
+        # Login selectors use type-based anchors (input[type=...] ) because
+        # LinkedIn's SDUI now uses obfuscated IDs for login form inputs.
+        assert "input[type='email']" in selectors.LOGIN_USERNAME.candidates
+        assert "input[type='password']" in selectors.LOGIN_PASSWORD.candidates
+        assert selectors.LOGIN_SUBMIT.primary_count == 3
 
     def test_global_nav_me_landmark_anchor_first(self):
-        # The DOM proof of an authenticated session (issue #16). The data-test
-        # nav-item is the stable anchor; the member-photo class is the fallback.
-        assert selectors.GLOBAL_NAV_ME.anchor == "[data-test-global-nav-item='me']"
+        # The DOM proof of an authenticated session (issue #16). The primary
+        # anchor is now [data-testid='primary-nav'] + text since LinkedIn
+        # removed legacy data-test-global-nav-item='me' attributes.
+        assert selectors.GLOBAL_NAV_ME.primary_count == 2
         assert "img.global-nav__me-photo" in selectors.GLOBAL_NAV_ME.candidates
 
     def test_blocking_overlay_modal_and_alertdialog(self):

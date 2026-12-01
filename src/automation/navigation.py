@@ -771,6 +771,15 @@ async def confirm_logged_in_dom(
         )
         await _raise_mismatch(page, not_landed, context)
         raise not_landed from exc  # pragma: no cover - _raise_mismatch always raises
+    except PlaywrightError as exc:
+        # A browser/renderer crash ("Target page, context or browser has been
+        # closed") is not a timeout — re-raise it as-is so the caller can
+        # distinguish a crash from a genuine landmark-missing failure and
+        # attempt context recovery.
+        if _is_crash_error(exc):
+            raise
+        # Non-crash Playwright errors (network, etc.) are also re-raised.
+        raise
 
 
 async def verify_listing_rendered(

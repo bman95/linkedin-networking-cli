@@ -97,7 +97,17 @@ class ConnectResult(NamedTuple):
 #
 # 1. Disables the AutomationControlled blink feature, which otherwise sets
 #    navigator.webdriver = true and advertises automation to detectors.
-AUTOMATION_LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
+AUTOMATION_LAUNCH_ARGS = [
+    "--disable-blink-features=AutomationControlled",
+    # Prevents Chromium from exhausting the tiny /dev/shm partition inside
+    # Docker containers (default 64 MB), which otherwise kills the renderer
+    # and surfaces as "Target page, context or browser has been closed".
+    "--disable-dev-shm-usage",
+]
+# --no-sandbox is needed in containers that lack user namespaces (rootless
+# Docker, some CI runners).  It is added conditionally below when a Docker
+# environment is detected, rather than unconditionally, because running
+# sandboxed is safer on bare metal.
 # 2. Belt-and-braces: mask navigator.webdriver before any page script runs,
 #    in case the flag is still readable on a given Chrome build.
 WEBDRIVER_MASK_SCRIPT = "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
@@ -833,6 +843,12 @@ class LinkedInAutomation:
             "args": list(AUTOMATION_LAUNCH_ARGS),
         }
 
+        # Inside a container the Chromium sandbox may fail (missing user
+        # namespaces, seccomp restrictions).  Detect Docker / Podman by the
+        # well-known sentinel files and add --no-sandbox when found.
+        if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+            launch_kwargs["args"].append("--no-sandbox")
+
         browser_executable = browser_settings.get("executable_path")
         browser_channel = browser_settings.get("channel")
         user_data_dir = browser_settings.get("user_data_dir")
@@ -1258,21 +1274,31 @@ class LinkedInAutomation:
                 typing_min = auto["typing_delay_min"]
                 typing_max = auto["typing_delay_max"]
                 await human_type(
-                    self.page.locator(sel.LOGIN_USERNAME.css),
+                    self.page.locator(sel.LOGIN_USERNAME.css).last,
                     email,
                     delay_min=typing_min,
                     delay_max=typing_max,
                 )
                 await human_type(
-                    self.page.locator(sel.LOGIN_PASSWORD.css),
+                    self.page.locator(sel.LOGIN_PASSWORD.css).last,
                     password,
                     delay_min=typing_min,
                     delay_max=typing_max,
                 )
 
                 # Submit login with a natural mouse move to the button first.
-                submit_button = self.page.locator(sel.LOGIN_SUBMIT.css).first
-                await move_to_and_click(self.page, submit_button)
+                # LinkedIn's SDUI may hide or re-order submit buttons across
+                # locales, so try the selector-based click first and fall back
+                # to pressing Enter on the password field (which always works).
+                try:
+                    submit_button = self.page.locator(sel.LOGIN_SUBMIT.css).first
+                    await move_to_and_click(self.page, submit_button)
+                except Exception as submit_error:
+                    logger.info(
+                        "Submit button click failed (%s); falling back to Enter key",
+                        submit_error,
+                    )
+                    await self.page.locator(sel.LOGIN_PASSWORD.css).last.press("Enter")
 
                 # Wait a moment for the page to respond
                 await self.page.wait_for_timeout(2000)
@@ -1315,11 +1341,16 @@ class LinkedInAutomation:
                     # rather than reading it as "manual login timed out".
                     raise
                 except Exception as wait_error:
-                    logger.error(f"Manual login timed out: {wait_error}")
-                    if progress_callback:
-                        progress_callback("Manual login timed out before confirmation.")
+                    if _is_crash_error(wait_error):
+                        logger.error("Browser crashed during manual login: %s", wait_error)
+                        if progress_callback:
+                            progress_callback("Browser crashed during login.")
+                    else:
+                        logger.error("Manual login timed out: %s", wait_error)
+                        if progress_callback:
+                            progress_callback("Manual login timed out before confirmation.")
                     raise LoginFailedException(
-                        f"Manual login timed out: {wait_error}"
+                        str(wait_error)
                     ) from wait_error
 
             self.is_authenticated = True
